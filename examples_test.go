@@ -74,7 +74,9 @@ func ExampleAggregate() {
     sliding.Aggregate(in, out, op, next)
 
     // Signal the outputter goroutine to terminate and wait until all aggregated
-    // values have been printed, i.e., the goroutine has terminated.
+    // values have been printed, i.e., the goroutine with fmt.Println has
+    // terminated.  Note that sliding.Aggregate only terminates when all
+    // aggregated values for the windows have been sent to the out channel.
     close(out)
     <-wait
 
