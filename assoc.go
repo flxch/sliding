@@ -82,7 +82,7 @@ func discharge[A any](t *tree[A]) *tree[A] {
 
 func (t *tree[A]) leftIndex() int {
     if t.isLeaf() {
-        panic("leaves have no left indices")
+        panic("sliding.AggregateAssoc: leaves have no left indices")
     }
     return t.data.from
 }
@@ -98,7 +98,7 @@ func (t *tree[A]) extract() A {
     if t.isLeaf() || t.data.aggregation.IsNone() {
         // The extract function should never be called for leaves or when
         // the aggregation has not been computed yet.
-        panic("no aggregated value at the tree's root")
+        panic("sliding.AggregateAssoc: no aggregated value at the tree's root")
     }
     return t.data.aggregation.Value()
 }
@@ -201,17 +201,17 @@ func skip[A any](ch <-chan A, k int) bool {
 //           yi = x[li] op x[li+1] op ... op x[ri].
 //           Note that the caller/creator is responsible for closing the channel.
 // - `op`:   a binary operator, which is assumed to be associative.
-// - `next`: a function returning the next window and true, or false when the
+// - `ws`:   a function returning the next window and true, or false when the
 //           window sequence is exhausted; the windows must satisfy the following
 //           conditions (i.e., windows always move to the right):
 //           0 <= l0 <= l1 <= ...  and  0 <= r0 <= r1 <= ...  and  li <= ri
-func AggregateAssoc[A any](in <-chan A, out chan<- A, op Op[A], next Next[Window]) {
+func AggregateAssoc[A any](in <-chan A, out chan<- A, op Op[A], ws Next[Window]) {
     lop := option.LiftOp(op)
     t := leaf[A]()
 
     for {
         // Get next window.
-        w, ok := next()
+        w, ok := ws()
         if !ok {
             // No windows anymore.  Stop.
             return

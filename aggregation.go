@@ -7,16 +7,20 @@ import (
 
 // `Aggregate` agreggrates elements of a data stream over type T within windows.
 // It uses the function `op` for aggregation.  No assumption are made on `op`.
-// The function `elems` provides the next element of the stream.  The `wins`
+// The function `elems` provides the next element of the stream.  The `ws`
 // function provides the next window.  It is assumed that the window bounds are
 // monotonically increasing.  The aggregated elements for the windows are
 // returned over the channel `out`.
+//
+// Note: `Aggregate` assumes that the input stream provides all elements
+// required by the requested windows. If the input channel closes prematurely
+// before a window can be completed, `Aggregate` will panic.
 func Aggregate[T any](in <-chan T, out chan<- T, op Op[T], ws Next[Window]) {
     // Aggreates the values in ds and return the aggregated value.  It is
     // assumed that ds is nonempty.
     aggregate := func(ds []T) T {
         if len(ds) == 0 {
-            panic("empty window")
+            panic("sliding.Aggregate: empty window")
         }
         if len(ds) == 1 {
             return ds[0]
@@ -63,7 +67,7 @@ func Aggregate[T any](in <-chan T, out chan<- T, op Op[T], ws Next[Window]) {
             ds = ds[:0]
             for i := m; i < w.Left; i++ {
                 if !next(false) {
-                    panic("incomplete window")
+                    panic("sliding.Aggregate: incomplete window")
                 }
             }
         }
@@ -75,7 +79,7 @@ func Aggregate[T any](in <-chan T, out chan<- T, op Op[T], ws Next[Window]) {
         // Read data elements until window is complete.
         for len(ds) <= w.Right {
             if !next(true) {
-                panic("incomplete window")
+                panic("sliding.Aggregate: incomplete window")
             }
         }
 
@@ -99,8 +103,8 @@ type Aggregation[T any] struct {
     elems  []T
 }
 
-func NewAggregation[T any](in <-chan T, op Op[T], next Next[Window]) *Aggregation[T] {
-    w, ok := next()
+func NewAggregation[T any](in <-chan T, op Op[T], ws Next[Window]) *Aggregation[T] {
+    w, ok := ws()
     if !ok {
         // Special case: no window.
         return nil
@@ -108,7 +112,7 @@ func NewAggregation[T any](in <-chan T, op Op[T], next Next[Window]) *Aggregatio
     return &Aggregation[T]{
         in:     in,
         op:     op,
-        next:   next,
+        next:   ws,
         skip:   w.Left,
         window: w,
     }

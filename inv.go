@@ -42,7 +42,7 @@ func AggregateInv[T any](in <-chan T, out chan<- T, op, inv Op[T], ws Next[Windo
                 val = inv(val, ds[0])
                 ds = ds[1:]
             } else if !next(false) {
-                panic("incomplete window")
+                panic("sliding.AggregateInv: incomplete window")
             }
         }
 
@@ -53,7 +53,7 @@ func AggregateInv[T any](in <-chan T, out chan<- T, op, inv Op[T], ws Next[Windo
         // Read data elements until window is complete.
         for len(ds) <= w.Right {
             if !next(true) {
-                panic("incomplete window")
+                panic("sliding.AggregateInv: incomplete window")
             }
             val = op(val, ds[len(ds)-1])
         }
@@ -64,7 +64,7 @@ func AggregateInv[T any](in <-chan T, out chan<- T, op, inv Op[T], ws Next[Windo
 }
 
 
-type InvAggregation[T any] struct {
+type AggregationInv[T any] struct {
     // Static.
     in     <-chan T
     op     Op[T]
@@ -77,24 +77,24 @@ type InvAggregation[T any] struct {
     value  T
 }
 
-func NewInvAggregation[T any](in <-chan T, op, inv Op[T], next Next[Window]) *InvAggregation[T] {
-    w, ok := next()
+func NewAggregationInv[T any](in <-chan T, op, inv Op[T], ws Next[Window]) *AggregationInv[T] {
+    w, ok := ws()
     if !ok {
         // Special case: no window.
         return nil
     }
-    return &InvAggregation[T]{
+    return &AggregationInv[T]{
         in:     in,
         op:     op,
         inv:    inv,
-        next:   next,
+        next:   ws,
         skip:   w.Left,
         window: w,
     }
 }
 
 
-func (aggreg *InvAggregation[T]) Step(elem T, out chan<- T) error {
+func (aggreg *AggregationInv[T]) Step(elem T, out chan<- T) error {
     if aggreg == nil {
         // Special case: no window.
         return nil

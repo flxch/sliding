@@ -147,7 +147,7 @@ func runAggregationInvTest(op, inv sliding.Op[int], elems []int, windows []slidi
     inch := pipeline.AddSpout(p, "input", inbuf,
         func(in []byte) (byte, error) { return in[0], nil })
     w := -1
-    aggreg := sliding.NewInvAggregation(inch,
+    aggreg := sliding.NewAggregationInv(inch,
         func(s, t byte) byte { return s + t },
         func(s, t byte) byte { return s - t },
         func() (sliding.Window, bool) {
