@@ -5,6 +5,9 @@ import (
 )
 
 
+// Note: `AggregateInv` assumes that the input stream provides all elements
+// required by the requested windows.  If the input channel closes prematurely
+// before a window can be completed, `AggregateInv` will panic.
 func AggregateInv[T any](in <-chan T, out chan<- T, op, inv Op[T], ws Next[Window]) {
     n := 0
     ds := []T{}

@@ -205,6 +205,10 @@ func skip[A any](ch <-chan A, k int) bool {
 //           window sequence is exhausted; the windows must satisfy the following
 //           conditions (i.e., windows always move to the right):
 //           0 <= l0 <= l1 <= ...  and  0 <= r0 <= r1 <= ...  and  li <= ri
+//
+// Note: `AggregateAssoc` assumes that the input stream provides all elements
+// required by the requested windows.  If the input channel closes prematurely
+// before a window can be completed, `AggregateAssoc` will panic.
 func AggregateAssoc[A any](in <-chan A, out chan<- A, op Op[A], ws Next[Window]) {
     lop := option.LiftOp(op)
     t := leaf[A]()
@@ -218,10 +222,9 @@ func AggregateAssoc[A any](in <-chan A, out chan<- A, op Op[A], ws Next[Window])
         }
         // Compute aggregation.
         if t, ok = slide(lop, in, t, w); !ok {
-            // No more input elements.  Stop.
-            // QUESTION: Should we return the elements that are in the
-            // incomplete window or the partially aggregated value of them?
-            return
+            // No more input elements.  We panic here as the other Aggregate
+            // functions.
+            panic("sliding.AggregateAssoc: incomplete window")
         }
         // Send aggregated value.
         out <- t.extract()
