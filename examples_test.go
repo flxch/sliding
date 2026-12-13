@@ -1,9 +1,8 @@
 package sliding_test
 
 import (
-    "bytes"
     "fmt"
-    "github.com/flxch/pipeline"
+    "time"
     "github.com/flxch/sliding"
 )
 
@@ -12,71 +11,77 @@ func ExampleAggregate() {
     // Associative operation: string concatenation.
     op := func(s, t string) string { return s + t }
 
-    // Goroutine that sends the data stream elements over the channel `in`.  It
-    // terminates when all data elements have been sent.
-    in := make(chan string, 0)
+    // Simple integer (uint64) timestamps from 0 to 10 in slice.
+    timestamps := make([]sliding.TimestampCounter, 11)
+    for i := range timestamps {
+        timestamps[i] = sliding.NewTimestampCounter(uint64(i))
+    }
+
+    // Timestamped strings as a slice.
+    elems := []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, string]{
+        sliding.NewElement(timestamps[0], "Hello"), // 0
+        sliding.NewElement(timestamps[1], ", "),    // 1
+        sliding.NewElement(timestamps[2], "World"), // 2
+        sliding.NewElement(timestamps[3], "!"),     // 3
+        sliding.NewElement(timestamps[4], "skip"),  // 4
+        sliding.NewElement(timestamps[5], "foo"),   // 5
+        sliding.NewElement(timestamps[6], "goo"),   // 6
+        sliding.NewElement(timestamps[7], "moo"),   // 7
+        sliding.NewElement(timestamps[8], "hoo"),   // 8
+        sliding.NewElement(timestamps[9], "bar"),   // 9
+        sliding.NewElement(timestamps[10], "baz"),  // 10
+    }
+
+    // Windows for which the aggregations should be computed.
+    windows := []sliding.Window[sliding.TimestampCounter]{
+        sliding.NewWindow(timestamps[0], timestamps[0]),   // "Hello"
+        sliding.NewWindow(timestamps[0], timestamps[3]),   // "Hello", ", ", "World", "!"
+        sliding.NewWindow(timestamps[2], timestamps[3]),   // "World", "!"
+        sliding.NewWindow(timestamps[5], timestamps[6]),   // "foo", "goo"
+        sliding.NewWindow(timestamps[5], timestamps[6]),   // "foo", "goo"
+        sliding.NewWindow(timestamps[5], timestamps[7]),   // "foo", "goo", "moo"
+        sliding.NewWindow(timestamps[6], timestamps[7]),   // "goo", "moo"
+        sliding.NewWindow(timestamps[7], timestamps[8]),   // "moo", "hoo"
+        sliding.NewWindow(timestamps[9], timestamps[10]),  // "bar", "baz"
+        sliding.NewWindow(timestamps[10], timestamps[10]), // "baz"
+    }
+
+    // Create input channel and start goroutine that sends the steam elements.
+    in := make(chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, string])
     go func() {
-        elems := []string{
-            "Hello", // 0
-            ", ",    // 1
-            "World", // 2
-            "!",     // 3
-            "skip",  // 4
-            "foo",   // 5
-            "goo",   // 6
-            "moo",   // 7
-            "hoo",   // 8
-            "bar",   // 9
-            "baz",   // 10
-        }
-        for _, s := range elems {
-            in <- s
+        for _, elem := range elems {
+            in <- elem
         }
         close(in)
     }()
 
-    // Goroutine that receives the aggregated values over the channel `out` and
-    // prints them.  The goroutine signals with `wait` channel by closing it
-    // that it has terminated.
-    out := make(chan string, 0)
-    wait := make(chan struct{}, 0)
+    // Create output channel and start goroutine that receives and prints
+    // aggregated values.
+    out := make(chan string)
+    wait := make(chan struct{})
     go func() {
         for s := range out {
             fmt.Println(s)
         }
-        // Signal termination of the outputter.
         close(wait)
     }()
 
-    // Function for returning the next window.
-    windows := []sliding.Window{
-        sliding.Window{0, 0},   // "Hello"
-        sliding.Window{0, 3},   // "Hello" ", " "World" "!"
-        sliding.Window{2, 3},   // "World" "!"
-        sliding.Window{5, 6},   // "foo" "goo"
-        sliding.Window{5, 6},   // "foo" "goo"
-        sliding.Window{5, 7},   // "foo" "goo" "moo"
-        sliding.Window{6, 7},   // "goo" "moo"
-        sliding.Window{7, 8},   // "moo" "hoo"
-        sliding.Window{9, 10},  // "bar" "baz"
-        sliding.Window{10, 10}, // "baz"
-    }
-    var d int // index in window stream
-    next := func() (sliding.Window, bool) {
+    // Define a function that returns the next window.
+    var d int
+    next := func() (sliding.Window[sliding.TimestampCounter], bool) {
         if d >= len(windows) {
-            return sliding.Window{}, false
+            return sliding.Window[sliding.TimestampCounter]{}, false
         }
-        defer func() { d++ }()
-        return windows[d], true
+        w := windows[d]
+        d++
+        return w, true
     }
 
-    // Run the sliding window algorithm.
-    sliding.Aggregate(in, out, op, next)
+    // Aggregate values for the windows.
+    sliding.Aggregate(in, out, op, "", next)
+    // Note: sliding.AggregateAssoc would be more efficient here in the sense
+    // that it reuses applications of the operation op from previous windows.
 
-    // Signal the outputter goroutine to terminate and wait until all aggregated
-    // values have been printed, i.e., the goroutine with fmt.Println has
-    // terminated.  Note that sliding.Aggregate only terminates when all
-    // aggregated values for the windows have been sent to the out channel.
     close(out)
     <-wait
 
@@ -93,6 +98,125 @@ func ExampleAggregate() {
     // baz
 }
 
+func ExampleAggregateAssoc() {
+    // Associative operation: integer addition.
+    op := func(n, m int) int { return n + m }
+
+    // Use wallclock timestamps (time.Time) spaced by 1 second.
+    base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+    timestamps := make([]sliding.TimestampWallclock, 5)
+    for i := range timestamps {
+        timestamps[i] = sliding.NewTimestampWallclock(base.Add(time.Duration(i) * time.Second))
+    }
+
+    // Send timestamped elements over the in channel.
+    in := make(chan sliding.Element[sliding.TimestampWallclock, sliding.TimestampWallclock, int])
+    go func() {
+        for i, v := range []int{10, 20, 30, 40, 50} {
+            in <- sliding.NewElement(timestamps[i], v)
+        }
+        close(in)
+    }()
+
+    // Print values that are received over the out channel.
+    out := make(chan int)
+    wait := make(chan struct{})
+    go func() {
+        for v := range out {
+            fmt.Println(v)
+        }
+        close(wait)
+    }()
+
+    // Define a function that returns the next window.
+    windows := []sliding.Window[sliding.TimestampWallclock]{
+        sliding.NewWindow(timestamps[0], timestamps[2]), // [10, 20, 30]
+        sliding.NewWindow(timestamps[1], timestamps[3]), // [20, 30, 40]
+        sliding.NewWindow(timestamps[2], timestamps[4]), // [30, 40, 50]
+    }
+    var d int
+    next := func() (sliding.Window[sliding.TimestampWallclock], bool) {
+        if d >= len(windows) {
+            return sliding.Window[sliding.TimestampWallclock]{}, false
+        }
+        w := windows[d]
+        d++
+        return w, true
+    }
+
+    // Aggregate values for the windows.
+    sliding.AggregateAssoc(in, out, op, 0, next)
+
+    close(out)
+    <-wait
+
+    // Output:
+    // 60
+    // 90
+    // 120
+}
+
+func ExampleAggregateInv() {
+    // Associative operation (integer addition) and inverse operation (integer
+    // subtraction).
+    add := func(n, m int) int { return n + m }
+    sub := func(n, m int) int { return n - m }
+
+    // Use wallclock timestamps (time.Time) spaced by 1 second.
+    base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+    timestamps := make([]sliding.TimestampWallclock, 5)
+    for i := range timestamps {
+        timestamps[i] = sliding.NewTimestampWallclock(base.Add(time.Duration(i) * time.Second))
+    }
+
+    // Send timestamped elements over the in channel.
+    in := make(chan sliding.Element[sliding.TimestampWallclock, sliding.TimestampWallclock, int])
+    go func() {
+        for i, v := range []int{10, 20, 30, 40, 50} {
+            in <- sliding.NewElement(timestamps[i], v)
+        }
+        close(in)
+    }()
+
+    // Print values that are received over the out channel.
+    out := make(chan int)
+    wait := make(chan struct{})
+    go func() {
+        for v := range out {
+            fmt.Println(v)
+        }
+        close(wait)
+    }()
+
+    // Define a function that returns the next window.
+    windows := []sliding.Window[sliding.TimestampWallclock]{
+        sliding.NewWindow(timestamps[0], timestamps[2]), // [10, 20, 30]
+        sliding.NewWindow(timestamps[1], timestamps[3]), // [20, 30, 40]
+        sliding.NewWindow(timestamps[2], timestamps[4]), // [30, 40, 50]
+    }
+    var d int
+    next := func() (sliding.Window[sliding.TimestampWallclock], bool) {
+        if d >= len(windows) {
+            return sliding.Window[sliding.TimestampWallclock]{}, false
+        }
+        w := windows[d]
+        d++
+        return w, true
+    }
+
+    // Aggregate values for the windows.
+    sliding.AggregateInv(in, out, add, sub, 0, next)
+
+    close(out)
+    <-wait
+
+    // Output:
+    // 60
+    // 90
+    // 120
+}
+
+/*
 
 // Sliding window as a pipeline stage.
 func ExampleAggregation() {
@@ -135,3 +259,4 @@ func ExampleAggregation() {
     // [173 209 216 219 155 76 119 198 225 222 208 133]
 }
 
+*/

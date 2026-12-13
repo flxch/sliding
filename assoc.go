@@ -5,56 +5,60 @@ import (
 )
 
 
-// `label` holds the data stored at a tree node.  `aggregation` is an option. It
-// is `some(v)` for nodes for which the aggregation has already compute from the
-// index `from` to the index `to`.  Otherwise, it is `none`, i.e., the
-// aggregation has not yet been computed from the index `from` to the index
-// `to`.  Indices refer to the positions of the elements in the data stream.
-type label[A any] struct {
-    from        int              // left index
-    to          int              // right index
-    aggregation option.Option[A] // aggregated value [from..to]; maybe none
+// label holds the time window [Left, Right] covered by a node and its
+// aggregated value.  `aggregation` is `some(v)` if the aggregation over
+// `window` has already been computed, or `none` if it was cleared/discharged.
+type label[T, D any] struct {
+    window      Window[T]
+    aggregation option.Option[D]
 }
 
-// `tree` represents a binary tree where the nodes may carry the aggregated
-// value of the subtrees.
-type tree[A any] struct {
-    data  label[A] // aggregated value
-    left  *tree[A] // left child
-    right *tree[A] // right child
+// tree represents a binary tree where nodes carry the window range and optional
+// aggregated value.
+type tree[T, D any] struct {
+    data  label[T, D]
+    left  *tree[T, D]
+    right *tree[T, D]
 }
 
 // Tree constructors.
 
-// `leaf` returns a leaf.
-func leaf[A any]() *tree[A] {
+// leaf returns the tree that is a leaf.
+func leaf[T, D any]() *tree[T, D] {
     return nil
 }
 
-// `singleton` returns the tree with the aggregated value `x` at index `i`.
-func singleton[A any](i int, x A) *tree[A] {
-    return &tree[A]{
-        data:  label[A]{from: i, to: i, aggregation: option.Some(x)},
-        left:  nil,
-        right: nil,
+// singleton returns the tree with the aggregated value elem.Data and timestamp
+// elem.Timestamp.
+func singleton[TS Timestamp[T], T, D any](elem Element[TS, T, D]) *tree[T, D] {
+    return &tree[T, D]{
+        data: label[T, D]{
+            window:      Window[T]{
+                Left:  elem.Timestamp.Value(),
+                Right: elem.Timestamp.Value(),
+            },
+            aggregation: option.Some(elem.Data),
+        },
+        left:  leaf[T, D](),
+        right: leaf[T, D](),
     }
 }
 
-// `combine` merges two trees into a new tree whose aggregation is
-// `op(t1.aggregation, t2.aggregation)`.  `t1` is discharged and becomes the
-// left child and `t2` becomes the right child.  If either tree is a leaf the
-// other is returned as is.
-func combine[A any](op Op[option.Option[A]], t1, t2 *tree[A]) *tree[A] {
+// combine merges two trees into a new tree whose aggregation is
+// op(t1.aggregation, t2.aggregation).
+func combine[T, D any](op Op[option.Option[D]], t1, t2 *tree[T, D]) *tree[T, D] {
     switch {
     case t1.isLeaf():
         return t2
     case t2.isLeaf():
         return t1
     default:
-        return &tree[A]{
-            data:  label[A]{
-                from:        t1.data.from,
-                to:          t2.data.to,
+        return &tree[T, D]{
+            data:  label[T, D]{
+                window:      Window[T]{
+                    Left:  t1.data.window.Left,
+                    Right: t2.data.window.Right,
+                },
                 aggregation: op(t1.data.aggregation, t2.data.aggregation),
             },
             left:  discharge(t1),
@@ -63,170 +67,167 @@ func combine[A any](op Op[option.Option[A]], t1, t2 *tree[A]) *tree[A] {
     }
 }
 
-// `isLeaf` returns true if `t` is a leaf.
-// (Helper function in `combine` above and the selectors below.)
-func (t *tree[A]) isLeaf() bool {
-    return t == nil
-}
-
-// `discharge` returns `t` with its aggregation cleared to none.  Note that
-// `discharge` is not side-effect free.  The order in which it is called with
-// other functions might be important.
-// (Helper function in `combine`.)
-func discharge[A any](t *tree[A]) *tree[A] {
-    t.data.aggregation = option.None[A]()
+func discharge[T, D any](t *tree[T, D]) *tree[T, D] {
+    t.data.aggregation = option.None[D]()
     return t
 }
 
-// Tree selectors.
 
-func (t *tree[A]) leftIndex() int {
-    if t.isLeaf() {
-        panic("sliding.AggregateAssoc: leaves have no left indices")
-    }
-    return t.data.from
+func (t *tree[T, D]) isLeaf() bool {
+    return t == nil
 }
 
-func (t *tree[A]) rightIndex() int {
-    if t.isLeaf() {
-        return -1
-    }
-    return t.data.to
-}
-
-func (t *tree[A]) extract() A {
+func (t *tree[T, D]) extract() D {
     if t.isLeaf() || t.data.aggregation.IsNone() {
-        // The extract function should never be called for leaves or when
-        // the aggregation has not been computed yet.
-        panic("sliding.AggregateAssoc: no aggregated value at the tree's root")
+        panic("sliding.AggregateAssoc: no aggregated value at tree")
     }
     return t.data.aggregation.Value()
 }
 
-func (t *tree[A]) children() (*tree[A], *tree[A]) {
+func (t *tree[T, D]) from() Timestamp[T] {
+    if t.isLeaf() {
+        panic("sliding.AggregateAssoc: no timespan at tree")
+    }
+    from, ok := any(t.data.window.Left).(Timestamp[T])
+    if !ok {
+        panic("sliding.AggregateAssoc: invalid timestamp at tree")
+    }
+    return from
+}
+
+func (t *tree[T, D]) to() Timestamp[T] {
+    if t.isLeaf() {
+        panic("sliding.AggregateAssoc: no timespan at tree")
+    }
+    to, ok := any(t.data.window.Right).(Timestamp[T])
+    if !ok {
+        panic("sliding.AggregateAssoc: invalid timestamp at tree")
+    }
+    return to
+}
+
+func (t *tree[T, D]) children() (*tree[T, D], *tree[T, D]) {
     return t.left, t.right
 }
 
-// Auxiliary tree functions.
 
-// `news` reads `n` new elements from `ch` starting at index `i`, combines them
-// into a tree right-to-left (so that the leftmost element ends up deepest on
-// the left spine), and folds the result into `acc`.  It returns the updated
-// accumulator and true, or acc unchanged and false if the channel was closed
-// before all elements were read.
-func news[A any](op Op[option.Option[A]], ch <-chan A, i, n int, acc *tree[A]) (*tree[A], bool) {
-    if n <= 0 {
-        // Done; all elements for the windows have have been received.
-        return acc, true
-    }
-
-    // Read next element from the input channel.
-    v, ok := <-ch
-    if !ok {
-        // Input channel closed; signal termination.
-        return acc, false
-    }
-    // Aggregate value.
-    if acc, ok = news(op, ch, i + 1, n - 1, acc); !ok {
-        // Input channel closed; signal termination.
-        return acc, false
-    }
-    return combine(op, singleton(i, v), acc), true
+type slider[TS Timestamp[T], T, D any] struct {
+    op   Op[option.Option[D]]
+    in   <-chan Element[TS, T, D]
+    peek *Element[TS, T, D]
 }
 
-// `reusables` folds every maximal subtree of `t` whose index range lies
-// entirely at or after `i` into `acc` via `combine`.  The tail-recursive
-// implementation was replaced by an implementation with a for loop.
-func reusables[A any](op Op[option.Option[A]], t *tree[A], i int, acc *tree[A]) *tree[A] {
-    for {
-        if i > t.rightIndex() {
-            return acc
-        }
-        if i == t.leftIndex() {
-            return combine(op, t, acc)
-        }
-        if t1, t2 := t.children(); i >= t2.leftIndex() {
-            t = t2 // tail call: reusables(op, t2, l, acc)
-        } else {
-            acc = combine(op, t2, acc)
-            t = t1 // tail call: reusables(op, t1, l, acc)
-        }
-    }
-}
 
-// `slide` advances the tree `t` by one window step.  It returns the updated
-// tree by aggregating the elements in the window `w` with the operation `op`
-// and true on success, or a leaf and false if the input channel was closed
-// before all elements within the window `w` were received.
-func slide[A any](op Op[option.Option[A]], ch <-chan A, t *tree[A], w Window) (*tree[A], bool) {
-    from, to := max(w.Left, 1 + t.rightIndex()), w.Right
-
-    // Skip elements that are after the previous window and before the current
-    // window.  These elements have not yet been read from the input channel.
-    if ok := skip(ch, from - (1 + t.rightIndex())); !ok {
-        // Input channel closed; signal termination.
-        return leaf[A](), false
-    }
-
-    // Loop 1: Fold newly received elements directly that were not contained in
-    // the previous window.
-    r, ok := news(op, ch, from, max(0, to - from + 1), leaf[A]())
-    if !ok {
-        // Input channel closed; signal termination.
-        return leaf[A](), false
-    }
-    // Loop 2: Fold the reusable subtrees from the previous window's tree.
-    return reusables(op, t, w.Left, r), true
-}
-
-// `skip` discards the next `k` elements from the channel `ch`.  It returns
-// false if the channel was closed before `k` elements were received.
-// (Helper function in `slide`.)
-func skip[A any](ch <-chan A, k int) bool {
-    for range k {
-        if _, ok := <-ch; !ok {
+// skip discards the stream elements that are before the window w.  It returns
+// false if the input channel is closed.
+func (S *slider[TS, T, D]) skip(w Window[T]) bool {
+    for S.peek == nil || S.peek.Timestamp.Before(w) {
+        if elem, ok := <-S.in; !ok {
             return false
+        } else {
+            S.peek = &elem
         }
     }
     return true
 }
 
+// next reads the stream element.
+func (S *slider[TS, T, D]) next() {
+    if S.peek == nil {
+        if elem, ok := <-S.in; !ok {
+            S.peek = nil
+        } else {
+            S.peek = &elem
+        }
+    }
+}
 
-// `AggregateAssoc` computes the aggregations of stream elements within a
-// sliding window for an associative operator.
-// - `in`:   a channel delivering x0, x1, x2, ... in order (may be infinite)
-//           `AggregateAssoc` reads the elements from `in` only as far as
-//           required by the windows seen so far.
-// - `out`:  a channel on which results y0, y1, ... are sent, where
-//           yi = x[li] op x[li+1] op ... op x[ri].
-//           Note that the caller/creator is responsible for closing the channel.
-// - `op`:   a binary operator, which is assumed to be associative.
-// - `ws`:   a function returning the next window and true, or false when the
-//           window sequence is exhausted; the windows must satisfy the following
-//           conditions (i.e., windows always move to the right):
-//           0 <= l0 <= l1 <= ...  and  0 <= r0 <= r1 <= ...  and  li <= ri
-//
-// Note: `AggregateAssoc` assumes that the input stream provides all elements
-// required by the requested windows.  If the input channel closes prematurely
-// before a window can be completed, `AggregateAssoc` will panic.
-func AggregateAssoc[A any](in <-chan A, out chan<- A, op Op[A], ws Next[Window]) {
-    lop := option.LiftOp(op)
-    t := leaf[A]()
+// news reads stream elements from input channel that belong to window w and
+// combines them right-to-left into acc. The resulting tree is returned.
+func (S *slider[TS, T, D]) news(w Window[T], acc *tree[T, D]) *tree[T, D] {
+    // Get get next element.
+    S.next()
+    if S.peek == nil || S.peek.Timestamp.After(w) {
+        // No more stream elements or stream element after the window.
+        return acc
+    }
+
+    // Element is within the window w.  Add it to the acc tree.
+    elem := *S.peek
+    S.peek = nil
+    return combine(S.op, singleton(elem), S.news(w, acc))
+}
+
+// reusables folds every maximal subtree of t whose window range lies entirely
+// within or after w.Left into acc.  The resulting tree us returned.
+func (S *slider[TS, T, D]) reusables(w Window[T], t *tree[T, D], acc *tree[T, D]) *tree[T, D] {
+    for {
+        if t.isLeaf() || t.to().Before(w) {
+            return acc
+        }
+
+        if !t.from().Before(w) {
+            return combine(S.op, t, acc)
+        }
+        if t1, t2 := t.children(); t2.from().Before(w) {
+            t = t2
+        } else {
+            acc = combine(S.op, t2, acc)
+            t = t1
+        }
+    }
+}
+
+// slide advances the tree t by one window step.  It returns the updated
+// tree by aggregating the elements in the window w with the operation op.
+func (S *slider[TS, T, D]) slide(w Window[T], t *tree[T, D]) *tree[T, D] {
+    if ok := S.skip(w); !ok {
+        // There will be no more new elements. However, some of the elements in
+        // the tree might still be contained in the window. The values must be
+        // aggregated.
+        return S.reusables(w, t, leaf[T, D]())
+    }
+    return S.reusables(w, t, S.news(w, leaf[T, D]()))
+}
+
+
+// The function AggregateAssoc computes the aggregations of stream elements
+// within a sliding window for an associative operator.
+// - in:  A channel over which the timestamped events x0, x1, x2, ... are
+//        received.  The elements are ordered by their timestamps and the
+//        stream might be infinite.  AggregateAssoc reads the elements from
+//        in only as far as required by the windows seen so far.
+// - out: A channel over which results y0, y1, ... are output, where
+//            yi = x[li] op x[li+1] op ... op x[ri].
+//        Note that the caller/creator is responsible for closing the channel.
+// - op:  A binary operator, which is assumed to be associative.
+// - z:   The neutral element, which is output if a window does not contain
+//        any elements.
+// - ws:  A function returning the next window and true, or false when the
+//        window sequence is exhausted; the windows must satisfy the following
+//        conditions (i.e., windows always move to the right):
+//            0 <= l0 <= l1 <= ...  and  0 <= r0 <= r1 <= ...  and  li <= ri.
+func AggregateAssoc[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<- D, op Op[D], z D, ws Next[T]) {
+    S := slider[TS, T, D]{
+        in: in,
+        op: option.LiftOp(op),
+    }
+    t := leaf[T, D]()
 
     for {
         // Get next window.
         w, ok := ws()
         if !ok {
-            // No windows anymore.  Stop.
+            // No new windows. Terminate.
             return
         }
-        // Compute aggregation.
-        if t, ok = slide(lop, in, t, w); !ok {
-            // No more input elements.  We panic here as the other Aggregate
-            // functions.
-            panic("sliding.AggregateAssoc: incomplete window")
+        // Compute aggregation for window.
+        t = S.slide(w, t)
+        // Output aggregation.
+        if t.isLeaf() {
+            out <- z
+        } else {
+            out <- t.extract()
         }
-        // Send aggregated value.
-        out <- t.extract()
     }
 }
