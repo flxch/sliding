@@ -1,6 +1,8 @@
 package sliding_test
 
 import (
+    "fmt"
+    "slices"
     "testing"
     "time"
     "github.com/flxch/sliding"
@@ -278,63 +280,9 @@ func TestAggregate_WallclockString_WindowDoesNotMove(t *testing.T) {
     }
 }
 
-/*
-
-import (
-    "bytes"
-    "fmt"
-    "slices"
-    "testing"
-    "github.com/flxch/pipeline"
-    "github.com/flxch/sliding"
-)
-
-
-var aggregationTestcases = []testcase{
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
-        windows:  []sliding.Window{},
-        expected: []int{},
-    },
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
-        windows:  []sliding.Window{sliding.Window{0,9}},
-        expected: []int{45},
-    },
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
-        windows:  []sliding.Window{
-            sliding.Window{0,0},
-            sliding.Window{1,1},
-            sliding.Window{2,2},
-            sliding.Window{3,3}},
-        expected: []int{0, 1, 2, 3},
-    },
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
-        windows:  []sliding.Window{
-            sliding.Window{0,1},
-            sliding.Window{4,6}},
-        expected: []int{1, 15},
-    },
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
-        windows:  []sliding.Window{
-            sliding.Window{2,3},
-            sliding.Window{2,3},
-            sliding.Window{2,5},
-            sliding.Window{9,9}},
-        expected: []int{5, 5, 14, 9},
-    },
-}
 
 func TestAggregate(t *testing.T) {
-    for i, tc := range aggregationTestcases {
+    for i, tc := range testcasesAssoc {
         res, err := runAggregateTest(tc.op, tc.elems, tc.windows)
         if err != nil {
             t.Errorf("#%d: %v", i, err)
@@ -368,31 +316,54 @@ func TestAggregate_Fixed(t *testing.T) {
     t.Logf("number of op applications: %d", count)
 }
 
-func TestAggregateAssoc_Random(t *testing.T) {
-    count := 0
-    tc := randomTestcase(func(s, t int) int { count++; return s + t }, nil, 10000, 5000, 100)
-    res, err := runAggregateAssocTest(tc.op, tc.elems, tc.windows)
-    if err != nil {
-        t.Errorf("%v", err)
-    } else if !slices.Equal(res, tc.expected) {
-        t.Errorf("expected %v, got %v", tc.expected, res)
+func runAggregateTest[TS sliding.Timestamp[T], T, D any](op sliding.Op[D], elems []sliding.Element[TS, T, D], windows []sliding.Window[T]) (res []D, err error) {
+    in := make(chan sliding.Element[TS, T, D], 0)
+    go func() {
+        for _, elem := range elems {
+            in <- elem
+        }
+        close(in)
+    }()
+
+    out := make(chan D, 0)
+    wait := make(chan struct{}, 0)
+    go func() {
+        for s := range out {
+            res = append(res, s)
+        }
+        close(wait)
+    }()
+
+    d := -1
+    next := func() (sliding.Window[T], bool) {
+        d++
+        if d >= len(windows) {
+            return sliding.Window[T]{}, false
+        }
+        return windows[d], true
     }
-    t.Logf("number of op applications: %d", count)
+
+    // Convert panic into error.
+    defer func() {
+        if r := recover(); r != nil {
+            err = fmt.Errorf("panic: %v", r)
+        }
+    }()
+    var z D
+    sliding.Aggregate(in, out, op, z, next)
+
+    close(out)
+    <-wait
+
+    return res, err
 }
 
-func TestAggregateAssoc_Fixed(t *testing.T) {
-    count := 0
-    tc := fixedTestcase(func(s, t int) int { count++; return s + t }, nil, 10000, 1000, 10)
-    res, err := runAggregateAssocTest(tc.op, tc.elems, tc.windows)
-    if err != nil {
-        t.Errorf("%v", err)
-    } else if !slices.Equal(res, tc.expected) {
-        t.Errorf("expected %v, got %v", tc.expected, res)
-    }
-    t.Logf("number of op applications: %d", count)
-}
+/*
 
-
+import (
+    "bytes"
+    "github.com/flxch/pipeline"
+)
 
 func TestAggregation(t *testing.T) {
     for i, tc := range aggregationTestcases {
@@ -404,51 +375,6 @@ func TestAggregation(t *testing.T) {
         }
     }
 }
-
-
-// Auxiliary functions for running the tests.
-
-func runAggregateTest[T any](op sliding.Op[T], elems []T, windows []sliding.Window) (res []T, err error) {
-    in := make(chan T, 0)
-    go func() {
-        for _, s := range elems {
-            in <- s
-        }
-        close(in)
-    }()
-
-    out := make(chan T, 0)
-    wait := make(chan struct{}, 0)
-    go func() {
-        for s := range out {
-            res = append(res, s)
-        }
-        close(wait)
-    }()
-
-    d := -1
-    next := func() (sliding.Window, bool) {
-        d++
-        if d >= len(windows) {
-            return sliding.Window{}, false
-        }
-        return windows[d], true
-    }
-
-    // Convert panic into error.
-    defer func() {
-        if r := recover(); r != nil {
-            err = fmt.Errorf("panic: %v", r)
-        }
-    }()
-    sliding.Aggregate(in, out, op, next)
-
-    close(out)
-    <-wait
-
-    return res, err
-}
-
 
 func runAggregationTest(op sliding.Op[int], elems []int, windows []sliding.Window) ([]int, error) {
     inbuf := bytes.NewBuffer([]byte{})
@@ -485,6 +411,6 @@ func runAggregationTest(op sliding.Op[int], elems []int, windows []sliding.Windo
         res[i] = int(n)
     }
     return res, nil
-    }
-
+}
 */
+

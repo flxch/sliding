@@ -95,86 +95,8 @@ func TestAggregateAssoc_EmptyWindow(t *testing.T) {
 }
 
 
-var elementsAssoc []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int] =
-  []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]{
-    sliding.NewElement(sliding.NewTimestampCounter(0), 0),
-    sliding.NewElement(sliding.NewTimestampCounter(1), 1),
-    sliding.NewElement(sliding.NewTimestampCounter(2), 2),
-    sliding.NewElement(sliding.NewTimestampCounter(3), 3),
-    sliding.NewElement(sliding.NewTimestampCounter(4), 4),
-    sliding.NewElement(sliding.NewTimestampCounter(5), 5),
-    sliding.NewElement(sliding.NewTimestampCounter(6), 6),
-    sliding.NewElement(sliding.NewTimestampCounter(7), 7),
-    sliding.NewElement(sliding.NewTimestampCounter(8), 8),
-    sliding.NewElement(sliding.NewTimestampCounter(9), 9),
-}
-
-var aggregationAssocTestcases []testcase = []testcase{
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    elementsAssoc,
-        windows:  []sliding.Window[sliding.TimestampCounter]{},
-        expected: []int{},
-    },
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    elementsAssoc,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
-            sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(9)),
-        },
-        expected: []int{45},
-    },
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    elementsAssoc,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
-            sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(0)),
-            sliding.NewWindow(sliding.NewTimestampCounter(1), sliding.NewTimestampCounter(1)),
-            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(2)),
-            sliding.NewWindow(sliding.NewTimestampCounter(3), sliding.NewTimestampCounter(3)),
-        },
-        expected: []int{0, 1, 2, 3},
-    },
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    elementsAssoc,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
-            sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(2)),
-            sliding.NewWindow(sliding.NewTimestampCounter(1), sliding.NewTimestampCounter(3)),
-            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(4)),
-            sliding.NewWindow(sliding.NewTimestampCounter(3), sliding.NewTimestampCounter(5)),
-            sliding.NewWindow(sliding.NewTimestampCounter(4), sliding.NewTimestampCounter(6)),
-            sliding.NewWindow(sliding.NewTimestampCounter(5), sliding.NewTimestampCounter(7)),
-            sliding.NewWindow(sliding.NewTimestampCounter(6), sliding.NewTimestampCounter(8)),
-            sliding.NewWindow(sliding.NewTimestampCounter(7), sliding.NewTimestampCounter(9)),
-        },
-        expected: []int{3, 6, 9, 12, 15, 18, 21, 24},
-    },
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    elementsAssoc,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
-            sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(1)),
-            sliding.NewWindow(sliding.NewTimestampCounter(4), sliding.NewTimestampCounter(6)),
-        },
-        expected: []int{1, 15},
-    },
-    testcase{
-        op:       func(s, t int) int { return s + t },
-        elems:    elementsAssoc,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
-            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(3)),
-            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(3)),
-            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(5)),
-            sliding.NewWindow(sliding.NewTimestampCounter(9), sliding.NewTimestampCounter(9)),
-        },
-        expected: []int{5, 5, 14, 9},
-    },
-}
-
-
 func TestAggregateAssoc(t *testing.T) {
-    for i, tc := range aggregationAssocTestcases {
+    for i, tc := range testcasesAssoc {
         res, err := runAggregateAssocTest(tc.op, tc.elems, tc.windows)
         if err != nil {
             t.Errorf("#%d: %v", i, err)
@@ -184,9 +106,21 @@ func TestAggregateAssoc(t *testing.T) {
     }
 }
 
-func TestRandomAggregateAssoc(t *testing.T) {
+func TestAggregateAssoc_Random(t *testing.T) {
     count := 0
     tc := randomTestcase(func(s, t int) int { count++; return s + t }, nil, 10000, 5000, 100)
+    res, err := runAggregateAssocTest(tc.op, tc.elems, tc.windows)
+    if err != nil {
+        t.Errorf("%v", err)
+    } else if !slices.Equal(res, tc.expected) {
+        t.Errorf("expected %v, got %v", tc.expected, res)
+    }
+    t.Logf("number of op applications: %d", count)
+}
+
+func TestAggregateAssoc_Fixed(t *testing.T) {
+    count := 0
+    tc := fixedTestcase(func(s, t int) int { count++; return s + t }, nil, 10000, 1000, 10)
     res, err := runAggregateAssocTest(tc.op, tc.elems, tc.windows)
     if err != nil {
         t.Errorf("%v", err)

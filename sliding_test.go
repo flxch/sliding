@@ -24,6 +24,90 @@ type testcase struct {
     expected []int
 }
 
+// Basic element stream for testing.
+var elements []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int] =
+  []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]{
+    sliding.NewElement(sliding.NewTimestampCounter(0), 0),
+    sliding.NewElement(sliding.NewTimestampCounter(1), 1),
+    sliding.NewElement(sliding.NewTimestampCounter(2), 2),
+    sliding.NewElement(sliding.NewTimestampCounter(3), 3),
+    sliding.NewElement(sliding.NewTimestampCounter(4), 4),
+    sliding.NewElement(sliding.NewTimestampCounter(5), 5),
+    sliding.NewElement(sliding.NewTimestampCounter(6), 6),
+    sliding.NewElement(sliding.NewTimestampCounter(7), 7),
+    sliding.NewElement(sliding.NewTimestampCounter(8), 8),
+    sliding.NewElement(sliding.NewTimestampCounter(9), 9),
+}
+
+// Test cases with associative operator.
+var testcasesAssoc []testcase = []testcase{
+    testcase{
+        op:       func(s, t int) int { return s + t },
+        inv:      func(s, t int) int { return s - t },
+        elems:    elements,
+        windows:  []sliding.Window[sliding.TimestampCounter]{},
+        expected: []int{},
+    },
+    testcase{
+        op:       func(s, t int) int { return s + t },
+        inv:      func(s, t int) int { return s - t },
+        elems:    elements,
+        windows:  []sliding.Window[sliding.TimestampCounter]{
+            sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(9)),
+        },
+        expected: []int{45},
+    },
+    testcase{
+        op:       func(s, t int) int { return s + t },
+        inv:      func(s, t int) int { return s - t },
+        elems:    elements,
+        windows:  []sliding.Window[sliding.TimestampCounter]{
+            sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(0)),
+            sliding.NewWindow(sliding.NewTimestampCounter(1), sliding.NewTimestampCounter(1)),
+            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(2)),
+            sliding.NewWindow(sliding.NewTimestampCounter(3), sliding.NewTimestampCounter(3)),
+        },
+        expected: []int{0, 1, 2, 3},
+    },
+    testcase{
+        op:       func(s, t int) int { return s + t },
+        inv:      func(s, t int) int { return s - t },
+        elems:    elements,
+        windows:  []sliding.Window[sliding.TimestampCounter]{
+            sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(2)),
+            sliding.NewWindow(sliding.NewTimestampCounter(1), sliding.NewTimestampCounter(3)),
+            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(4)),
+            sliding.NewWindow(sliding.NewTimestampCounter(3), sliding.NewTimestampCounter(5)),
+            sliding.NewWindow(sliding.NewTimestampCounter(4), sliding.NewTimestampCounter(6)),
+            sliding.NewWindow(sliding.NewTimestampCounter(5), sliding.NewTimestampCounter(7)),
+            sliding.NewWindow(sliding.NewTimestampCounter(6), sliding.NewTimestampCounter(8)),
+            sliding.NewWindow(sliding.NewTimestampCounter(7), sliding.NewTimestampCounter(9)),
+        },
+        expected: []int{3, 6, 9, 12, 15, 18, 21, 24},
+    },
+    testcase{
+        op:       func(s, t int) int { return s + t },
+        inv:      func(s, t int) int { return s - t },
+        elems:    elements,
+        windows:  []sliding.Window[sliding.TimestampCounter]{
+            sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(1)),
+            sliding.NewWindow(sliding.NewTimestampCounter(4), sliding.NewTimestampCounter(6)),
+        },
+        expected: []int{1, 15},
+    },
+    testcase{
+        op:       func(s, t int) int { return s + t },
+        inv:      func(s, t int) int { return s - t },
+        elems:    elements,
+        windows:  []sliding.Window[sliding.TimestampCounter]{
+            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(3)),
+            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(3)),
+            sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(5)),
+            sliding.NewWindow(sliding.NewTimestampCounter(9), sliding.NewTimestampCounter(9)),
+        },
+        expected: []int{5, 5, 14, 9},
+    },
+}
 
 // Functions for generating input for tests and benchmarks.
 
