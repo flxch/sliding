@@ -45,7 +45,6 @@ func ExampleAggregate() {
         sliding.NewWindow(timestamps[10], timestamps[10]), // "baz"
     }
 
-
     // Create input channel and start goroutine that sends the steam elements.
     in := make(chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, string])
     go func() {
@@ -79,6 +78,8 @@ func ExampleAggregate() {
 
     // Aggregate values for the windows.
     sliding.Aggregate(in, out, op, "", next)
+    // Note: sliding.AggregateAssoc would be more efficient here in the sense
+    // that it reuses applications of the operation op from previous windows.
 
     close(out)
     <-wait

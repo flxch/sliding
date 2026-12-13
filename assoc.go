@@ -185,6 +185,7 @@ func (S *slider[TS, T, D]) reusables(w Window[T], t *tree[T, D], acc *tree[T, D]
         if t.isLeaf() || t.to().Before(w) {
             return acc
         }
+
         if !t.from().Before(w) {
             return combine(S.op, t, acc)
         }
@@ -201,28 +202,31 @@ func (S *slider[TS, T, D]) reusables(w Window[T], t *tree[T, D], acc *tree[T, D]
 // tree by aggregating the elements in the window w with the operation op.
 func (S *slider[TS, T, D]) slide(w Window[T], t *tree[T, D]) *tree[T, D] {
     if ok := S.skip(w); !ok {
-        return leaf[T, D]()
+        // There will be no more new elements. However, some of the elements in
+        // the tree might still be contained in the window. The values must be
+        // aggregated.
+        return S.reusables(w, t, leaf[T, D]())
     }
     return S.reusables(w, t, S.news(w, leaf[T, D]()))
 }
 
 
-// `AggregateAssoc` computes the aggregations of stream elements within a
-// sliding window for an associative operator.
-// - in:   a channel over which the timestamped events x0, x1, x2, ... are
-//         received.  The elements are ordered by their timestamps and the
-//         stream might be infinite.  `AggregateAssoc` reads the elements from
-//         `in` only as far as required by the windows seen so far.
-// - out:  a channel over which results y0, y1, ... are output, where
-//         yi = x[li] op x[li+1] op ... op x[ri].
-//         Note that the caller/creator is responsible for closing the channel.
-// - op:   a binary operator, which is assumed to be associative.
-// - z:    the neutral element, which is output if a window does not contain
-//         any elements.
-// - ws:   a function returning the next window and true, or false when the
-//          window sequence is exhausted; the windows must satisfy the following
-//          conditions (i.e., windows always move to the right):
-//          0 <= l0 <= l1 <= ...  and  0 <= r0 <= r1 <= ...  and  li <= ri
+// The function AggregateAssoc computes the aggregations of stream elements
+// within a sliding window for an associative operator.
+// - in:  A channel over which the timestamped events x0, x1, x2, ... are
+//        received.  The elements are ordered by their timestamps and the
+//        stream might be infinite.  AggregateAssoc reads the elements from
+//        in only as far as required by the windows seen so far.
+// - out: A channel over which results y0, y1, ... are output, where
+//            yi = x[li] op x[li+1] op ... op x[ri].
+//        Note that the caller/creator is responsible for closing the channel.
+// - op:  A binary operator, which is assumed to be associative.
+// - z:   The neutral element, which is output if a window does not contain
+//        any elements.
+// - ws:  A function returning the next window and true, or false when the
+//        window sequence is exhausted; the windows must satisfy the following
+//        conditions (i.e., windows always move to the right):
+//            0 <= l0 <= l1 <= ...  and  0 <= r0 <= r1 <= ...  and  li <= ri.
 func AggregateAssoc[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<- D, op Op[D], z D, ws Next[T]) {
     S := slider[TS, T, D]{
         in: in,
@@ -245,9 +249,5 @@ func AggregateAssoc[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out 
         } else {
             out <- t.extract()
         }
-        //if S.peek == nil {
-        //    // No new elements. Terminate.
-        //    return
-        //}
     }
 }
