@@ -2,6 +2,7 @@ package sliding_test
 
 import (
     "fmt"
+    "time"
     "github.com/flxch/sliding"
 )
 
@@ -97,8 +98,126 @@ func ExampleAggregate() {
     // baz
 }
 
+func ExampleAggregateAssoc() {
+    // Associative operation: integer addition.
+    op := func(n, m int) int { return n + m }
+
+    // Use wallclock timestamps (time.Time) spaced by 1 second.
+    base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+    timestamps := make([]sliding.TimestampWallclock, 5)
+    for i := range timestamps {
+        timestamps[i] = sliding.NewTimestampWallclock(base.Add(time.Duration(i) * time.Second))
+    }
+
+    // Send timestamped elements over the in channel.
+    in := make(chan sliding.Element[sliding.TimestampWallclock, sliding.TimestampWallclock, int])
+    go func() {
+        for i, v := range []int{10, 20, 30, 40, 50} {
+            in <- sliding.NewElement(timestamps[i], v)
+        }
+        close(in)
+    }()
+
+    // Print values that are received over the out channel.
+    out := make(chan int)
+    wait := make(chan struct{})
+    go func() {
+        for v := range out {
+            fmt.Println(v)
+        }
+        close(wait)
+    }()
+
+    // Define a function that returns the next window.
+    windows := []sliding.Window[sliding.TimestampWallclock]{
+        sliding.NewWindow(timestamps[0], timestamps[2]), // [10, 20, 30]
+        sliding.NewWindow(timestamps[1], timestamps[3]), // [20, 30, 40]
+        sliding.NewWindow(timestamps[2], timestamps[4]), // [30, 40, 50]
+    }
+    var d int
+    next := func() (sliding.Window[sliding.TimestampWallclock], bool) {
+        if d >= len(windows) {
+            return sliding.Window[sliding.TimestampWallclock]{}, false
+        }
+        w := windows[d]
+        d++
+        return w, true
+    }
+
+    // Aggregate values for the windows.
+    sliding.AggregateAssoc(in, out, op, 0, next)
+
+    close(out)
+    <-wait
+
+    // Output:
+    // 60
+    // 90
+    // 120
+}
+
+func ExampleAggregateInv() {
+    // Associative operation (integer addition) and inverse operation (integer
+    // subtraction).
+    add := func(n, m int) int { return n + m }
+    sub := func(n, m int) int { return n - m }
+
+    // Use wallclock timestamps (time.Time) spaced by 1 second.
+    base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+    timestamps := make([]sliding.TimestampWallclock, 5)
+    for i := range timestamps {
+        timestamps[i] = sliding.NewTimestampWallclock(base.Add(time.Duration(i) * time.Second))
+    }
+
+    // Send timestamped elements over the in channel.
+    in := make(chan sliding.Element[sliding.TimestampWallclock, sliding.TimestampWallclock, int])
+    go func() {
+        for i, v := range []int{10, 20, 30, 40, 50} {
+            in <- sliding.NewElement(timestamps[i], v)
+        }
+        close(in)
+    }()
+
+    // Print values that are received over the out channel.
+    out := make(chan int)
+    wait := make(chan struct{})
+    go func() {
+        for v := range out {
+            fmt.Println(v)
+        }
+        close(wait)
+    }()
+
+    // Define a function that returns the next window.
+    windows := []sliding.Window[sliding.TimestampWallclock]{
+        sliding.NewWindow(timestamps[0], timestamps[2]), // [10, 20, 30]
+        sliding.NewWindow(timestamps[1], timestamps[3]), // [20, 30, 40]
+        sliding.NewWindow(timestamps[2], timestamps[4]), // [30, 40, 50]
+    }
+    var d int
+    next := func() (sliding.Window[sliding.TimestampWallclock], bool) {
+        if d >= len(windows) {
+            return sliding.Window[sliding.TimestampWallclock]{}, false
+        }
+        w := windows[d]
+        d++
+        return w, true
+    }
+
+    // Aggregate values for the windows.
+    sliding.AggregateInv(in, out, add, sub, 0, next)
+
+    close(out)
+    <-wait
+
+    // Output:
+    // 60
+    // 90
+    // 120
+}
 
 /*
+
 // Sliding window as a pipeline stage.
 func ExampleAggregation() {
     inbuf := bytes.NewBuffer([]byte("Hello, World!"))
@@ -139,4 +258,5 @@ func ExampleAggregation() {
     // Output:
     // [173 209 216 219 155 76 119 198 225 222 208 133]
 }
+
 */
