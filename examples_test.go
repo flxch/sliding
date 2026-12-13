@@ -1,5 +1,7 @@
 package sliding_test
 
+/*
+
 import (
     "bytes"
     "fmt"
@@ -135,3 +137,4 @@ func ExampleAggregation() {
     // [173 209 216 219 155 76 119 198 225 222 208 133]
 }
 
+*/

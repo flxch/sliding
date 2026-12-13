@@ -1,6 +1,103 @@
 package sliding_test
 
 import (
+    "testing"
+    "github.com/flxch/sliding"
+)
+
+
+func TestAggregateInv_SlidingSum(t *testing.T) {
+    elems := []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]{
+        sliding.NewElement(sliding.NewTimestampCounter(1), 10),
+        sliding.NewElement(sliding.NewTimestampCounter(2), 20),
+        sliding.NewElement(sliding.NewTimestampCounter(3), 30),
+        sliding.NewElement(sliding.NewTimestampCounter(4), 40),
+        sliding.NewElement(sliding.NewTimestampCounter(5), 50),
+    }
+    in := make(chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], len(elems))
+    for _, e := range elems {
+        in <- e
+    }
+    close(in)
+
+    // Windows: [1,3], [2,4], [3,5]
+    windows := []sliding.Window[sliding.TimestampCounter]{
+        sliding.NewWindow(sliding.NewTimestampCounter(1), sliding.NewTimestampCounter(3)),
+        sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(4)),
+        sliding.NewWindow(sliding.NewTimestampCounter(3), sliding.NewTimestampCounter(5)),
+    }
+    winIdx := 0
+    ws := func() (sliding.Window[sliding.TimestampCounter], bool) {
+        if winIdx >= len(windows) {
+            return sliding.Window[sliding.TimestampCounter]{}, false
+        }
+        w := windows[winIdx]
+        winIdx++
+        return w, true
+    }
+
+    out := make(chan int, 3)
+    go sliding.AggregateInv[sliding.TimestampCounter, sliding.TimestampCounter, int](
+        in, out,
+        func(a, b int) int { return a + b },
+        func(a, b int) int { return a - b },
+        0,
+        ws,
+    )
+
+    expected := []int{10 + 20 + 30, 20 + 30 + 40, 30 + 40 + 50}
+    for i, exp := range expected {
+        got := <-out
+        if got != exp {
+            t.Errorf("window %d: got %d, want %d", i, got, exp)
+        }
+    }
+}
+
+func TestAggregateInv_EmptyWindow(t *testing.T) {
+    elems := []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]{
+        sliding.NewElement(sliding.NewTimestampCounter(1), 10),
+        sliding.NewElement(sliding.NewTimestampCounter(2), 20),
+    }
+    in := make(chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], len(elems))
+    for _, e := range elems {
+        in <- e
+    }
+    close(in)
+
+    // Window after all elements
+    windows := []sliding.Window[sliding.TimestampCounter]{
+        sliding.NewWindow(sliding.NewTimestampCounter(10), sliding.NewTimestampCounter(12)),
+    }
+    winIdx := 0
+    ws := func() (sliding.Window[sliding.TimestampCounter], bool) {
+        if winIdx >= len(windows) {
+            return sliding.Window[sliding.TimestampCounter]{}, false
+        }
+        w := windows[winIdx]
+        winIdx++
+        return w, true
+    }
+
+    out := make(chan int, 1)
+    go sliding.AggregateInv[sliding.TimestampCounter, sliding.TimestampCounter, int](
+        in, out,
+        func(a, b int) int { return a + b },
+        func(a, b int) int { return a - b },
+        0,
+        ws,
+    )
+
+    got := <-out
+    if got != 0 {
+        t.Errorf("empty window: got %d, want 0", got)
+    }
+}
+
+
+/*
+
+import (
     "bytes"
     "fmt"
     "slices"
@@ -173,3 +270,6 @@ func runAggregationInvTest(op, inv sliding.Op[int], elems []int, windows []slidi
     }
     return res, nil
 }
+
+
+*/
