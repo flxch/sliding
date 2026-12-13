@@ -1,7 +1,5 @@
 package sliding_test
 
-/*
-
 import (
     "fmt"
     "math/rand/v2"
@@ -72,13 +70,13 @@ func BenchmarkInv(b *testing.B) {
 // Measure the time for computing of aggregating stream elements over a sliding
 // window.
 
-type aggregFn func (<-chan int, chan<- int, sliding.Op[int], sliding.Op[int], sliding.Next[sliding.Window])
+type aggregFn func(<-chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], chan<- int, sliding.Op[int], sliding.Op[int], int, sliding.Next[sliding.TimestampCounter])
 
 
 func BenchmarkAggregate_Fixed(b *testing.B) {
     b.Logf("stream length: %d, winshift: %d", streamlen, winshift)
-    wrap := func(in <-chan int, out chan<- int, op, inv sliding.Op[int], next sliding.Next[sliding.Window]) {
-        sliding.Aggregate(in, out, op, next)
+    wrap := func(in <-chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], out chan<- int, op, _ sliding.Op[int], z int, next sliding.Next[sliding.TimestampCounter]) {
+        sliding.Aggregate[sliding.TimestampCounter, sliding.TimestampCounter, int](in, out, op, z, next)
     }
     op := func(x, y int) int { f = fib(rand.IntN(delay)); return x + y }
     for _, winsize := range winsizes {
@@ -94,8 +92,8 @@ func BenchmarkAggregate_Fixed(b *testing.B) {
 
 func BenchmarkAggregateAssoc_Fixed(b *testing.B) {
     b.Logf("stream length: %d, winshift: %d", streamlen, winshift)
-    wrap := func(in <-chan int, out chan<- int, op, inv sliding.Op[int], next sliding.Next[sliding.Window]) {
-        sliding.AggregateAssoc(in, out, op, next)
+    wrap := func(in <-chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], out chan<- int, op, _ sliding.Op[int], z int, next sliding.Next[sliding.TimestampCounter]) {
+        sliding.AggregateAssoc(in, out, op, z, next)
     }
     op := func(x, y int) int { f = fib(rand.IntN(delay)); return x + y }
     for _, winsize := range winsizes {
@@ -112,8 +110,8 @@ func BenchmarkAggregateAssoc_Fixed(b *testing.B) {
 
 func BenchmarkAggregate_Random(b *testing.B) {
     b.Logf("stream length: %d, window size: %d", streamlen, winsize)
-    wrap := func(in <-chan int, out chan<- int, op, inv sliding.Op[int], next sliding.Next[sliding.Window]) {
-        sliding.Aggregate(in, out, op, next)
+    wrap := func(in <-chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], out chan<- int, op, _ sliding.Op[int], z int, next sliding.Next[sliding.TimestampCounter]) {
+        sliding.Aggregate[sliding.TimestampCounter, sliding.TimestampCounter, int](in, out, op, z, next)
     }
     op := func(x, y int) int { f = fib(rand.IntN(delay)); return x + y }
     for _, winnum := range winnums {
@@ -129,8 +127,8 @@ func BenchmarkAggregate_Random(b *testing.B) {
 
 func BenchmarkAggregateAssoc_Random(b *testing.B) {
     b.Logf("stream length: %d, window size: %d", streamlen, winsize)
-    wrap := func(in <-chan int, out chan<- int, op, inv sliding.Op[int], next sliding.Next[sliding.Window]) {
-        sliding.AggregateAssoc(in, out, op, next)
+    wrap := func(in <-chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], out chan<- int, op, _ sliding.Op[int], z int, next sliding.Next[sliding.TimestampCounter]) {
+        sliding.AggregateAssoc(in, out, op, z, next)
     }
     op := func(x, y int) int { f = fib(rand.IntN(delay)); return x + y }
     for _, winnum := range winnums {
@@ -162,7 +160,7 @@ func BenchmarkAggregateInv_Random(b *testing.B) {
 
 var global int
 func run(b *testing.B, tc testcase, aggregate aggregFn) {
-    in := make(chan int, chsize)
+    in := make(chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], chsize)
     go func() {
         for _, s := range tc.elems {
             in <- s
@@ -180,9 +178,9 @@ func run(b *testing.B, tc testcase, aggregate aggregFn) {
     }()
 
     var d int
-    next := func() (sliding.Window, bool) {
+    next := func() (sliding.Window[sliding.TimestampCounter], bool) {
         if d >= len(tc.windows) {
-            return sliding.Window{}, false
+            return sliding.Window[sliding.TimestampCounter]{}, false
         }
         defer func() { d++ }()
         return tc.windows[d], true
@@ -196,11 +194,10 @@ func run(b *testing.B, tc testcase, aggregate aggregFn) {
     }()
 
     b.StartTimer()
-    aggregate(in, out, tc.op, tc.inv, next)
+    aggregate(in, out, tc.op, tc.inv, 0, next)
     b.StopTimer()
 
     close(out)
     <-wait
 }
 
-*/
