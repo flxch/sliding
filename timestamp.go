@@ -20,6 +20,10 @@ func NewTimestampCounter(n uint64) TimestampCounter {
     return TimestampCounter{value: n}
 }
 
+func (ts TimestampCounter) ToInt() uint64 {
+    return ts.value
+}
+
 func (ts *TimestampCounter) Increment() {
     if ts.value == math.MaxUint64 {
         panic("counter overflow")

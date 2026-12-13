@@ -26,7 +26,7 @@ func TestAggregate_SimpleWindows(t *testing.T) {
     }
     close(in)
 
-    // Windows: [1,3], [4,6], EMPTY, [7,9]
+    // Windows: [1,3], [4,6], [7,9]
     windows := []sliding.Window[sliding.TimestampCounter]{
         sliding.NewWindow(sliding.NewTimestampCounter(1), sliding.NewTimestampCounter(3)),
         sliding.NewWindow(sliding.NewTimestampCounter(4), sliding.NewTimestampCounter(6)),
