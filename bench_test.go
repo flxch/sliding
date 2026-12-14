@@ -70,12 +70,12 @@ func BenchmarkInv(b *testing.B) {
 // Measure the time for computing of aggregating stream elements over a sliding
 // window.
 
-type aggregFn func(<-chan testcaseElement, chan<- int, testcaseOp, testcaseOp, int, testcaseNext)
+type aggregFn func(<-chan testcaseElement, chan<- int, testcaseOp, testcaseOp, int, testcaseNextWindow)
 
 
 func BenchmarkAggregate_Fixed(b *testing.B) {
     b.Logf("stream length: %d, winshift: %d", streamlen, winshift)
-    wrap := func(in <-chan testcaseElement, out chan<- int, op, _ testcaseOp, z int, next testcaseNext) {
+    wrap := func(in <-chan testcaseElement, out chan<- int, op, _ testcaseOp, z int, next testcaseNextWindow) {
         sliding.Aggregate[sliding.TimestampCounter, sliding.TimestampCounter, int](in, out, op, z, next)
     }
     op := func(x, y int) int { f = fib(rand.IntN(delay)); return x + y }
@@ -92,7 +92,7 @@ func BenchmarkAggregate_Fixed(b *testing.B) {
 
 func BenchmarkAggregateAssoc_Fixed(b *testing.B) {
     b.Logf("stream length: %d, winshift: %d", streamlen, winshift)
-    wrap := func(in <-chan testcaseElement, out chan<- int, op, _ testcaseOp, z int, next testcaseNext) {
+    wrap := func(in <-chan testcaseElement, out chan<- int, op, _ testcaseOp, z int, next testcaseNextWindow) {
         sliding.AggregateAssoc(in, out, op, z, next)
     }
     op := func(x, y int) int { f = fib(rand.IntN(delay)); return x + y }
@@ -110,7 +110,7 @@ func BenchmarkAggregateAssoc_Fixed(b *testing.B) {
 
 func BenchmarkAggregate_Random(b *testing.B) {
     b.Logf("stream length: %d, window size: %d", streamlen, winsize)
-    wrap := func(in <-chan testcaseElement, out chan<- int, op, _ testcaseOp, z int, next testcaseNext) {
+    wrap := func(in <-chan testcaseElement, out chan<- int, op, _ testcaseOp, z int, next testcaseNextWindow) {
         sliding.Aggregate[sliding.TimestampCounter, sliding.TimestampCounter, int](in, out, op, z, next)
     }
     op := func(x, y int) int { f = fib(rand.IntN(delay)); return x + y }
@@ -127,7 +127,7 @@ func BenchmarkAggregate_Random(b *testing.B) {
 
 func BenchmarkAggregateAssoc_Random(b *testing.B) {
     b.Logf("stream length: %d, window size: %d", streamlen, winsize)
-    wrap := func(in <-chan testcaseElement, out chan<- int, op, _ testcaseOp, z int, next testcaseNext) {
+    wrap := func(in <-chan testcaseElement, out chan<- int, op, _ testcaseOp, z int, next testcaseNextWindow) {
         sliding.AggregateAssoc(in, out, op, z, next)
     }
     op := func(x, y int) int { f = fib(rand.IntN(delay)); return x + y }

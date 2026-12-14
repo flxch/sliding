@@ -251,7 +251,7 @@ func (S *slider[TS, T, D]) slide(w Window[T], t *tree[T, D]) *tree[T, D] {
 //        window sequence is exhausted; the windows must satisfy the following
 //        conditions (i.e., windows always move to the right):
 //            0 <= l0 <= l1 <= ...  and  0 <= r0 <= r1 <= ...  and  li <= ri.
-func AggregateAssoc[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<- D, op Op[D], z D, ws Next[T]) {
+func AggregateAssoc[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<- D, op Op[D], z D, ws NextWindow[T]) {
     S := slider[TS, T, D]{
         in:   in,
         op:   option.LiftOp(op),

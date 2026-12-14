@@ -21,9 +21,9 @@ type Element[TS Timestamp[T], T, D any] struct {
     Data      D
 }
 
-// The Next type is a function that returns a window.  If the second return
-// value is false, when there are no windows anymore.
-type Next[T any] func() (Window[T], bool)
+// The NextWindow type is a function that returns a window.  If the second
+// return value is false, when there are no windows anymore.
+type NextWindow[T any] func() (Window[T], bool)
 
 // Type of an operator over the type T.
 type Op[T any] func(T, T) T

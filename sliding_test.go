@@ -13,10 +13,10 @@ import (
 
 
 // Type aliases (for shorten definitions)
-type testcaseOp =      sliding.Op[int]
-type testcaseElement = sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]
-type testcaseWindow =  sliding.Window[sliding.TimestampCounter]
-type testcaseNext =    sliding.Next[sliding.TimestampCounter]
+type testcaseOp =         sliding.Op[int]
+type testcaseElement =    sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]
+type testcaseWindow =     sliding.Window[sliding.TimestampCounter]
+type testcaseNextWindow = sliding.NextWindow[sliding.TimestampCounter]
 
 // A test case consists of the operator (possibly also the inverse operator),
 // the stream of elements, the positions of the sliding window, and the expected
