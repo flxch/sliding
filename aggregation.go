@@ -106,20 +106,18 @@ func Aggregate[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<
 
 // foldl aggregates the data items in the slice elems (via the operator op) and
 // returns the aggregated value.  Note that if elems is empty, z is returned.
-func foldl[TS Timestamp[T], T, D any](op Op[D], z D, elems []Element[TS, T, D]) D {
-    r := z
+func foldl[TS Timestamp[T], T, D, R any](op func(R, D) R, z R, elems []Element[TS, T, D]) R {
     for _, elem := range elems {
-        r = op(r, elem.Data)
+        z = op(z, elem.Data)
     }
-    return r
+    return z
 }
 
-func foldr[TS Timestamp[T], T, D any](op Op[D], z D, elems []Element[TS, T, D]) D {
-    r := z
+func foldr[TS Timestamp[T], T, D, R any](op func(D, R) R, z R, elems []Element[TS, T, D]) R {
     for i := len(elems) - 1; i >= 0; i-- {
-        r = op(r, elems[i].Data)
+       z = op(elems[i].Data, z)
     }
-    return r
+    return z
 }
 
 

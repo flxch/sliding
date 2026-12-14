@@ -1,6 +1,7 @@
 package sliding
 
 import (
+    "sync"
     "github.com/flxch/container/option"
 )
 
@@ -30,40 +31,47 @@ func leaf[T, D any]() *tree[T, D] {
 
 // singleton returns the tree with the aggregated value elem.Data and timestamp
 // elem.Timestamp.
-func singleton[TS Timestamp[T], T, D any](elem Element[TS, T, D]) *tree[T, D] {
-    return &tree[T, D]{
-        data: label[T, D]{
-            window:      Window[T]{
-                Left:  elem.Timestamp.Value(),
-                Right: elem.Timestamp.Value(),
-            },
-            aggregation: option.Some(elem.Data),
+func singleton[TS Timestamp[T], T, D any](get func() *tree[T, D], elem Element[TS, T, D]) *tree[T, D] {
+    d := label[T, D]{
+        window:      Window[T]{
+            Left:  elem.Timestamp.Value(),
+            Right: elem.Timestamp.Value(),
         },
-        left:  leaf[T, D](),
-        right: leaf[T, D](),
+        aggregation: option.Some(elem.Data),
     }
+
+    t := get()
+    if t != nil {
+        t.data = d
+    } else {
+        t = &tree[T, D]{data: d}
+    }
+    return t
 }
 
 // combine merges two trees into a new tree whose aggregation is
 // op(t1.aggregation, t2.aggregation).
-func combine[T, D any](op Op[option.Option[D]], t1, t2 *tree[T, D]) *tree[T, D] {
+func combine[T, D any](get func() *tree[T, D], op Op[option.Option[D]], t1, t2 *tree[T, D]) *tree[T, D] {
     switch {
     case t1.isLeaf():
         return t2
     case t2.isLeaf():
         return t1
     default:
-        return &tree[T, D]{
-            data:  label[T, D]{
-                window:      Window[T]{
-                    Left:  t1.data.window.Left,
-                    Right: t2.data.window.Right,
-                },
-                aggregation: op(t1.data.aggregation, t2.data.aggregation),
+        d := label[T, D]{
+            window:      Window[T]{
+                Left:  t1.data.window.Left,
+                Right: t2.data.window.Right,
             },
-            left:  discharge(t1),
-            right: t2,
+            aggregation: op(t1.data.aggregation, t2.data.aggregation),
         }
+        t := get()
+        if t != nil {
+            t.data, t.left, t.right = d, discharge(t1), t2
+        } else {
+            t = &tree[T, D]{data: d, left: discharge(t1), right: t2}
+        }
+        return t
     }
 }
 
@@ -115,6 +123,40 @@ type slider[TS Timestamp[T], T, D any] struct {
     op   Op[option.Option[D]]
     in   <-chan Element[TS, T, D]
     peek *Element[TS, T, D]
+    pool sync.Pool
+}
+
+
+// get returns a node from the pool; nil if the pool is empty.
+func (S *slider[TS, T, D]) get() *tree[T, D] {
+    n := S.pool.Get()
+    if n == nil {
+        return nil
+    }
+
+    t, ok := n.(*tree[T, D])
+    if !ok {
+        panic("sliding.AggregateAssoc: invalid pool object")
+    }
+    // If the tree has subtrees, put them in the pool.
+    t1, t2 := t.children()
+    if !t1.isLeaf() {
+        S.put(t1)
+        t.left = nil
+    }
+    if !t2.isLeaf() {
+        S.put(t2)
+        t.right = nil
+    }
+    return t
+}
+
+// put stores the tree in the pool.
+func (S *slider[TS, T, D]) put(t *tree[T, D]) {
+    // Just put the whole tree in the pool.  Note that if the tree node's data
+    // items are on the heap, they will not be garbage collected until the node
+    // will be dropped or recycled.
+    S.pool.Put(t)
 }
 
 
@@ -155,27 +197,35 @@ func (S *slider[TS, T, D]) news(w Window[T], acc *tree[T, D]) *tree[T, D] {
     // Element is within the window w.  Add it to the acc tree.
     elem := *S.peek
     S.peek = nil
-    return combine(S.op, singleton(elem), S.news(w, acc))
+    return combine(S.get, S.op, singleton(S.get, elem), S.news(w, acc))
 }
 
 // reusables folds every maximal subtree of t whose window range lies entirely
 // within or after w.Left into acc.  The resulting tree us returned.
 func (S *slider[TS, T, D]) reusables(w Window[T], t *tree[T, D], acc *tree[T, D]) *tree[T, D] {
-    for {
-        if t.isLeaf() || t.to().Before(w) {
-            return acc
+    for !t.isLeaf() {
+        if t.to().Before(w) {
+            S.put(t)
+            break
         }
 
         if !t.from().Before(w) {
-            return combine(S.op, t, acc)
+            return combine(S.get, S.op, t, acc)
         }
         if t1, t2 := t.children(); t2.from().Before(w) {
+            t.right = leaf[T, D]()
+            S.put(t)
+
             t = t2
         } else {
-            acc = combine(S.op, t2, acc)
+            t.left, t.right = leaf[T, D](), leaf[T, D]()
+            S.put(t)
+
+            acc = combine(S.get, S.op, t2, acc)
             t = t1
         }
     }
+    return acc
 }
 
 // slide advances the tree t by one window step.  It returns the updated
@@ -209,8 +259,11 @@ func (S *slider[TS, T, D]) slide(w Window[T], t *tree[T, D]) *tree[T, D] {
 //            0 <= l0 <= l1 <= ...  and  0 <= r0 <= r1 <= ...  and  li <= ri.
 func AggregateAssoc[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<- D, op Op[D], z D, ws Next[T]) {
     S := slider[TS, T, D]{
-        in: in,
-        op: option.LiftOp(op),
+        in:   in,
+        op:   option.LiftOp(op),
+        pool: sync.Pool{
+            New: func() any { return nil },
+        },
     }
     t := leaf[T, D]()
 
