@@ -26,7 +26,7 @@ func (ts TimestampCounter) ToInt() uint64 {
 
 func (ts *TimestampCounter) Increment() {
     if ts.value == math.MaxUint64 {
-        panic("counter overflow")
+        panic("sliding.TtimestampCounter: counter overflow")
     }
     ts.value++
 }
@@ -63,7 +63,7 @@ func NewTimestampWallclock(t time.Time) TimestampWallclock {
 
 func (ts *TimestampWallclock) Elapse(dur time.Duration) {
     if dur < 0 {
-        panic("negative time elapse")
+        panic("sliding.TimestampWallclock: negative time elapse")
     }
     ts.timeAndDate.Add(dur)
 }
@@ -119,7 +119,7 @@ func (ts TimestampUnix) IsValid() bool {
 
 func (ts *TimestampUnix) Elapse(dur time.Duration) {
     if dur < 0 {
-        panic("negative time elapse")
+        panic("sliding.TimestampUnix: negative time elapse")
     }
     ts.nsec += uint64(dur % time.Second)
     if ts.nsec >= uint64(time.Second) {

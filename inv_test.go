@@ -108,6 +108,24 @@ func TestAggregateInv_Random(t *testing.T) {
     t.Logf("number of op and inv applications: %d + %d = %d", opcount, invcount, opcount + invcount)
 }
 
+func FuzzAggregateInv(f *testing.F) {
+    f.Add(10, 3, 1)
+    f.Add(100, 10, 5)
+    f.Fuzz(func(t *testing.T, n, s, d int) {
+        if n <= 0 || s <= 0 || d <= 0 || n > 1000 || s > 100 || d > 50 {
+            return
+        }
+        tc := fixedTestcase(func(a, b int) int { return a + b }, func(a, b int) int { return a - b }, n, s, d)
+        res, err := runAggregateInvTest(tc.op, tc.inv, tc.elems, tc.windows)
+        if err != nil {
+            t.Fatalf("unexpected error: %v", err)
+        }
+        if !slices.Equal(res, tc.expected) {
+            t.Errorf("expected %v, got %v", tc.expected, res)
+        }
+    })
+}
+
 func TestAggregateInv_Fixed(t *testing.T) {
     opcount, invcount := 0, 0
     tc := fixedTestcase(func(s, t int) int { opcount++; return s + t }, func(s, t int) int { invcount++; return s - t }, 10000, 1000, 10)

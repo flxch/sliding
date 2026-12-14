@@ -120,6 +120,24 @@ func TestAggregateAssoc_Fixed(t *testing.T) {
     t.Logf("number of op applications: %d", count)
 }
 
+func FuzzAggregateAssoc(f *testing.F) {
+    f.Add(10, 3, 1)
+    f.Add(100, 10, 5)
+    f.Fuzz(func(t *testing.T, n, s, d int) {
+        if n <= 0 || s <= 0 || d <= 0 || n > 1000 || s > 100 || d > 50 {
+            return
+        }
+        tc := fixedTestcase(func(a, b int) int { return a + b }, nil, n, s, d)
+        res, err := runAggregateAssocTest(tc.op, tc.elems, tc.windows)
+        if err != nil {
+            t.Fatalf("unexpected error: %v", err)
+        }
+        if !slices.Equal(res, tc.expected) {
+            t.Errorf("expected %v, got %v", tc.expected, res)
+        }
+    })
+}
+
 
 func runAggregateAssocTest[TS sliding.Timestamp[T], T, D any](op sliding.Op[D], elems []sliding.Element[TS, T, D], windows []sliding.Window[T]) (res []D, err error) {
     in := make(chan sliding.Element[TS, T, D], 0)

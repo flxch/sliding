@@ -33,10 +33,7 @@ func leaf[T, D any]() *tree[T, D] {
 // elem.Timestamp.
 func singleton[TS Timestamp[T], T, D any](get func() *tree[T, D], elem Element[TS, T, D]) *tree[T, D] {
     d := label[T, D]{
-        window:      Window[T]{
-            Left:  elem.Timestamp.Value(),
-            Right: elem.Timestamp.Value(),
-        },
+        window:      Window[T]{Left: elem.Timestamp.Value(), Right: elem.Timestamp.Value()},
         aggregation: option.Some(elem.Data),
     }
 
@@ -59,10 +56,7 @@ func combine[T, D any](get func() *tree[T, D], op Op[option.Option[D]], t1, t2 *
         return t1
     default:
         d := label[T, D]{
-            window:      Window[T]{
-                Left:  t1.data.window.Left,
-                Right: t2.data.window.Right,
-            },
+            window:      Window[T]{Left: t1.data.window.Left, Right: t2.data.window.Right},
             aggregation: op(t1.data.aggregation, t2.data.aggregation),
         }
         t := get()

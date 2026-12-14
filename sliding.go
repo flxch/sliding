@@ -5,7 +5,7 @@ package sliding
 type Timestamp[T any] interface {
     Before(Window[T]) bool
     After(Window[T]) bool
-    // Simple helper because of Go's type system.
+    // Simple helper because of Go's type system.  Identity function.
     Value() T
 }
 
@@ -29,10 +29,10 @@ type Next[T any] func() (Window[T], bool)
 type Op[T any] func(T, T) T
 
 
-// Interface of a sliding window.
+// Interface of a sliding window aggregator.
 // (Not yet supported.)
-//type Slider[TS Timestamp[T], T, D any] interface {
-//    Slide(Op[D], Next[Element[TS, T, D]], Next[T], chan<- D)
+//type Aggregator[TS Timestamp[T], T, D any] interface {
+//    Aggregate(Op[D], Next[Element[TS, T, D]], Next[T], chan<- D)
 //}
 
 
