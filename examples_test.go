@@ -17,7 +17,7 @@ func ExampleAggregate() {
         timestamps[i] = sliding.NewTimestampCounter(uint64(i))
     }
 
-    // Timestamped strings as a slice.
+    // Timestamped stream elements as slice.
     elems := []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, string]{
         sliding.NewElement(timestamps[0], "Hello"), // 0
         sliding.NewElement(timestamps[1], ", "),    // 1

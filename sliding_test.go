@@ -12,21 +12,26 @@ import (
 // sliding algorithms using the new generic API.
 
 
+// Type aliases (for shorten definitions)
+type testcaseOp =      sliding.Op[int]
+type testcaseElement = sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]
+type testcaseWindow =  sliding.Window[sliding.TimestampCounter]
+type testcaseNext =    sliding.Next[sliding.TimestampCounter]
+
 // A test case consists of the operator (possibly also the inverse operator),
 // the stream of elements, the positions of the sliding window, and the expected
 // aggregations for the windows. Here, we fix for simplicity, the type of the
 // elements to int and use TimestampCounter for timestamps.
 type testcase struct {
-    op       sliding.Op[int]
-    inv      sliding.Op[int]
-    elems    []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]
-    windows  []sliding.Window[sliding.TimestampCounter]
+    op       testcaseOp
+    inv      testcaseOp
+    elems    []testcaseElement
+    windows  []testcaseWindow
     expected []int
 }
 
-// Basic element stream for testing.
-var elements []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int] =
-  []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]{
+// Basic timestamped element stream for testing.
+var elements []testcaseElement = []testcaseElement{
     sliding.NewElement(sliding.NewTimestampCounter(0), 0),
     sliding.NewElement(sliding.NewTimestampCounter(1), 1),
     sliding.NewElement(sliding.NewTimestampCounter(2), 2),
@@ -39,20 +44,20 @@ var elements []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounte
     sliding.NewElement(sliding.NewTimestampCounter(9), 9),
 }
 
-// Test cases with associative operator.
+// Test cases with associative operator (+) and its inverse operation (-).
 var testcasesAssoc []testcase = []testcase{
     testcase{
         op:       func(s, t int) int { return s + t },
         inv:      func(s, t int) int { return s - t },
         elems:    elements,
-        windows:  []sliding.Window[sliding.TimestampCounter]{},
+        windows:  []testcaseWindow{},
         expected: []int{},
     },
     testcase{
         op:       func(s, t int) int { return s + t },
         inv:      func(s, t int) int { return s - t },
         elems:    elements,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
+        windows:  []testcaseWindow{
             sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(9)),
         },
         expected: []int{45},
@@ -61,7 +66,7 @@ var testcasesAssoc []testcase = []testcase{
         op:       func(s, t int) int { return s + t },
         inv:      func(s, t int) int { return s - t },
         elems:    elements,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
+        windows:  []testcaseWindow{
             sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(0)),
             sliding.NewWindow(sliding.NewTimestampCounter(1), sliding.NewTimestampCounter(1)),
             sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(2)),
@@ -73,7 +78,7 @@ var testcasesAssoc []testcase = []testcase{
         op:       func(s, t int) int { return s + t },
         inv:      func(s, t int) int { return s - t },
         elems:    elements,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
+        windows:  []testcaseWindow{
             sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(2)),
             sliding.NewWindow(sliding.NewTimestampCounter(1), sliding.NewTimestampCounter(3)),
             sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(4)),
@@ -89,7 +94,7 @@ var testcasesAssoc []testcase = []testcase{
         op:       func(s, t int) int { return s + t },
         inv:      func(s, t int) int { return s - t },
         elems:    elements,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
+        windows:  []testcaseWindow{
             sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(1)),
             sliding.NewWindow(sliding.NewTimestampCounter(4), sliding.NewTimestampCounter(6)),
         },
@@ -99,7 +104,7 @@ var testcasesAssoc []testcase = []testcase{
         op:       func(s, t int) int { return s + t },
         inv:      func(s, t int) int { return s - t },
         elems:    elements,
-        windows:  []sliding.Window[sliding.TimestampCounter]{
+        windows:  []testcaseWindow{
             sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(3)),
             sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(3)),
             sliding.NewWindow(sliding.NewTimestampCounter(2), sliding.NewTimestampCounter(5)),
@@ -109,12 +114,13 @@ var testcasesAssoc []testcase = []testcase{
     },
 }
 
+
 // Functions for generating input for tests and benchmarks.
 
 // n = stream length
 // s = window size
 // d = window shift
-func fixedTestcase(op, inv sliding.Op[int], n, s, d int) testcase {
+func fixedTestcase(op, inv testcaseOp, n, s, d int) testcase {
     tc := testcase{
         op:      op,
         inv:     inv,
@@ -125,7 +131,7 @@ func fixedTestcase(op, inv sliding.Op[int], n, s, d int) testcase {
     return tc
 }
 
-func fixedBenchmark(op, inv sliding.Op[int], n, s, d int) testcase {
+func fixedBenchmark(op, inv testcaseOp, n, s, d int) testcase {
     return testcase{
         op:      op,
         inv:     inv,
@@ -137,7 +143,7 @@ func fixedBenchmark(op, inv sliding.Op[int], n, s, d int) testcase {
 // n = stream length
 // m = number of windows
 // t ~ window size
-func randomTestcase(op, inv sliding.Op[int], n, m, t int) testcase {
+func randomTestcase(op, inv testcaseOp, n, m, t int) testcase {
     tc := testcase{
         op:      op,
         inv:     inv,
@@ -148,7 +154,7 @@ func randomTestcase(op, inv sliding.Op[int], n, m, t int) testcase {
     return tc
 }
 
-func randomBenchmark(op, inv sliding.Op[int], n, m, t int) testcase {
+func randomBenchmark(op, inv testcaseOp, n, m, t int) testcase {
     return testcase{
         op:      op,
         inv:     inv,
@@ -159,7 +165,7 @@ func randomBenchmark(op, inv sliding.Op[int], n, m, t int) testcase {
 
 // Aggregate the expected results for the test case using the new element/window
 // types.
-func aggregateElements(op sliding.Op[int], elems []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], ws []sliding.Window[sliding.TimestampCounter]) []int {
+func aggregateElements(op testcaseOp, elems []testcaseElement, ws []testcaseWindow) []int {
     aggregs := make([]int, len(ws))
     for i, w := range ws {
         // Find all elements within the window.
@@ -183,8 +189,8 @@ func aggregateElements(op sliding.Op[int], elems []sliding.Element[sliding.Times
 }
 
 // Generate random elements with TimestampCounter timestamps.
-func randomElements(n int) []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int] {
-    elems := make([]sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int], n)
+func randomElements(n int) []testcaseElement {
+    elems := make([]testcaseElement, n)
     for i := 0; i < n; i++ {
         elems[i] = sliding.NewElement(sliding.NewTimestampCounter(uint64(i)), int(rand.Int32()))
     }
@@ -192,8 +198,8 @@ func randomElements(n int) []sliding.Element[sliding.TimestampCounter, sliding.T
 }
 
 // Generate fixed windows using TimestampCounter.
-func fixedWindows(n, s, d int) []sliding.Window[sliding.TimestampCounter] {
-    ws := []sliding.Window[sliding.TimestampCounter]{}
+func fixedWindows(n, s, d int) []testcaseWindow {
+    ws := []testcaseWindow{}
     for i := 0; i < n-s; i += d {
         left := sliding.NewTimestampCounter(uint64(i))
         right := sliding.NewTimestampCounter(uint64(min(n-1, i+s)))
@@ -203,14 +209,14 @@ func fixedWindows(n, s, d int) []sliding.Window[sliding.TimestampCounter] {
 }
 
 // Generate random windows using TimestampCounter.
-func randomWindows(n, m, t int) []sliding.Window[sliding.TimestampCounter] {
+func randomWindows(n, m, t int) []testcaseWindow {
     froms := make([]int, m+t)
     for i := 0; i < len(froms); i++ {
         froms[i] = rand.IntN(n)
     }
     slices.Sort(froms)
 
-    ws := make([]sliding.Window[sliding.TimestampCounter], m+t)
+    ws := make([]testcaseWindow, m + t)
     mr := froms[0] + rand.IntN(t)
     for i := 0; i < len(ws); i++ {
         if i > 0 {
