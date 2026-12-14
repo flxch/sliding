@@ -13,7 +13,7 @@ optimizations for associative and invertible operators.
   - Wallclock time (`TimestampWallclock`)
   - Unix timestamps (`TimestampUnix`)
   - Custom user-defined timeline implementations.
-- **Three Aggregation Paradigms**:
+- **Aggregation & Folding Paradigms**:
   1. **General Aggregation (`Aggregate`)**: Simple, robust aggregation
      over arbitrary binary operators.
   2. **Associative Aggregation (`AggregateAssoc`)**: High-performance
@@ -21,6 +21,9 @@ optimizations for associative and invertible operators.
   3. **Invertible Aggregation (`AggregateInv`)**: Incremental
      evaluation using both an operator and its inverse (`op` and
      `inv`) to minimize computational overhead.
+  4. **Folding Aggregations (`AggregateFoldl` & `AggregateFoldr`)**:
+     Window folding over left (`AggregateFoldl`) and right
+     (`AggregateFoldr`) accumulators.
 - **Concurrency-Safe**: Streams and window generators communicate
   seamlessly over Go channels.
 
@@ -34,9 +37,7 @@ go get github.com/flxch/sliding
 
 ---
 
-## Usage Examples
-
-### 1. General Aggregation (`Aggregate`)
+## Usage Example (`Aggregate`)
 
 ```go
 package main
@@ -59,12 +60,14 @@ func main() {
         close(in)
     }()
 
-    // Output channel
+    // Output channel and wait synchronization
     out := make(chan string)
+    wait := make(chan struct{})
     go func() {
         for res := range out {
             fmt.Println(res)
         }
+        close(wait)
     }()
 
     // Window generator: window [0, 2]
@@ -82,6 +85,8 @@ func main() {
     }
 
     sliding.Aggregate(in, out, op, "", nextWindow)
+    close(out)
+    <-wait
 }
 ```
 

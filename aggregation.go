@@ -96,30 +96,6 @@ func Aggregate[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<
     }
 }
 
-// NOTE: Possible generalization of the Aggregate function: The operator op
-// could be of type R -> D -> R.  For a window that contains the elements e0,
-// e1, ..., en-1, the aggregated value would be
-//     op(...op(op(z, e0.Data), e1.Data), ..., en-1.Data),
-// i.e., foldling (left) the data items of elements within a window, where z is
-// a provide zero element for empty windows.  Right folding would also be
-// possible with this naive aggregation algorithm.
-
-// foldl aggregates the data items in the slice elems (via the operator op) and
-// returns the aggregated value.  Note that if elems is empty, z is returned.
-func foldl[TS Timestamp[T], T, D, R any](op func(R, D) R, z R, elems []Element[TS, T, D]) R {
-    for _, elem := range elems {
-        z = op(z, elem.Data)
-    }
-    return z
-}
-
-func foldr[TS Timestamp[T], T, D, R any](op func(D, R) R, z R, elems []Element[TS, T, D]) R {
-    for i := len(elems) - 1; i >= 0; i-- {
-       z = op(elems[i].Data, z)
-    }
-    return z
-}
-
 
 /*
 

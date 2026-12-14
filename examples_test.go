@@ -216,47 +216,122 @@ func ExampleAggregateInv() {
     // 120
 }
 
-/*
-
-// Sliding window as a pipeline stage.
-func ExampleAggregation() {
-    inbuf := bytes.NewBuffer([]byte("Hello, World!"))
-    outbuf := bytes.NewBuffer(nil)
-
-    // Define pipeline comprising spout, stage, and sink.
-    p := pipeline.New(nil, 1, 1, 0)
-    // 1. Spout:
-    inch := pipeline.AddSpout(p, "input", inbuf,
-        func(in []byte) (byte, error) { return in[0], nil })
-    // 2. Stage (with aggregation over a window containing two elements):
-    window := sliding.Window{-1, 0}
-    aggreg := sliding.NewAggregation(inch,
-        func(s, t byte) byte { return s + t },
-        func() (sliding.Window, bool) {
-            // Move sliding window always by one element to the right.
-            window = sliding.Window{window.Left + 1, window.Right + 1}
-            return window, true
-        })
-    outch := pipeline.AddStage(p, "aggregation", inch, aggreg.Step)
-    // 3. Sink:
-    pipeline.AddSink(p, "output", outch, outbuf,
-        func(data byte) ([]byte, error) { return []byte{data}, nil })
-
-    // Run pipeline.
-    p.Run()
-    // Wait until the input buffer is empty.
-    for inbuf.Len() > 0 { }
-    // Close pipeline.  This includes waiting until all the goroutines of the
-    // pipeline stages terminated.
-    if err := p.Close(); err != nil {
-        panic(fmt.Sprintf("failed to close pipeline: %v", err))
+func ExampleAggregateFoldl() {
+    // Left-folding operation: prepend prefix string to integer elements, returning string.
+    op := func(acc string, n int) string {
+        return fmt.Sprintf("%s%d", acc, n)
     }
 
-    // Print received data.
-    fmt.Printf("%v\n", outbuf.Bytes())
+    timestamps := make([]sliding.TimestampCounter, 4)
+    for i := range timestamps {
+        timestamps[i] = sliding.NewTimestampCounter(uint64(i))
+    }
+
+    elems := []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]{
+        sliding.NewElement(timestamps[0], 1),
+        sliding.NewElement(timestamps[1], 2),
+        sliding.NewElement(timestamps[2], 3),
+        sliding.NewElement(timestamps[3], 4),
+    }
+
+    windows := []sliding.Window[sliding.TimestampCounter]{
+        sliding.NewWindow(timestamps[0], timestamps[2]), // elements: 1, 2, 3
+        sliding.NewWindow(timestamps[1], timestamps[3]), // elements: 2, 3, 4
+    }
+
+    in := make(chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int])
+    go func() {
+        for _, elem := range elems {
+            in <- elem
+        }
+        close(in)
+    }()
+
+    out := make(chan string)
+    wait := make(chan struct{})
+    go func() {
+        for s := range out {
+            fmt.Println(s)
+        }
+        close(wait)
+    }()
+
+    var d int
+    next := func() (sliding.Window[sliding.TimestampCounter], bool) {
+        if d >= len(windows) {
+            return sliding.Window[sliding.TimestampCounter]{}, false
+        }
+        w := windows[d]
+        d++
+        return w, true
+    }
+
+    sliding.AggregateFoldl(in, out, op, "start:", next)
+
+    close(out)
+    <-wait
 
     // Output:
-    // [173 209 216 219 155 76 119 198 225 222 208 133]
+    // start:123
+    // start:234
 }
 
-*/
+func ExampleAggregateFoldr() {
+    // Right-folding operation: combine integer element with accumulator string.
+    op := func(n int, acc string) string {
+        return fmt.Sprintf("%d-%s", n, acc)
+    }
+
+    timestamps := make([]sliding.TimestampCounter, 4)
+    for i := range timestamps {
+        timestamps[i] = sliding.NewTimestampCounter(uint64(i))
+    }
+
+    elems := []sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int]{
+        sliding.NewElement(timestamps[0], 1),
+        sliding.NewElement(timestamps[1], 2),
+        sliding.NewElement(timestamps[2], 3),
+        sliding.NewElement(timestamps[3], 4),
+    }
+
+    windows := []sliding.Window[sliding.TimestampCounter]{
+        sliding.NewWindow(timestamps[0], timestamps[2]), // elements: 1, 2, 3
+        sliding.NewWindow(timestamps[1], timestamps[3]), // elements: 2, 3, 4
+    }
+
+    in := make(chan sliding.Element[sliding.TimestampCounter, sliding.TimestampCounter, int])
+    go func() {
+        for _, elem := range elems {
+            in <- elem
+        }
+        close(in)
+    }()
+
+    out := make(chan string)
+    wait := make(chan struct{})
+    go func() {
+        for s := range out {
+            fmt.Println(s)
+        }
+        close(wait)
+    }()
+
+    var d int
+    next := func() (sliding.Window[sliding.TimestampCounter], bool) {
+        if d >= len(windows) {
+            return sliding.Window[sliding.TimestampCounter]{}, false
+        }
+        w := windows[d]
+        d++
+        return w, true
+    }
+
+    sliding.AggregateFoldr(in, out, op, "end", next)
+
+    close(out)
+    <-wait
+
+    // Output:
+    // 1-2-3-end
+    // 2-3-4-end
+}
