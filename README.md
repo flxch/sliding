@@ -74,13 +74,12 @@ func main() {
     windows := []sliding.Window[sliding.TimestampCounter]{
         sliding.NewWindow(sliding.NewTimestampCounter(0), sliding.NewTimestampCounter(2)),
     }
-    winIdx := 0
     nextWindow := func() (sliding.Window[sliding.TimestampCounter], bool) {
-        if winIdx >= len(windows) {
+        if len(windows) == 0 {
             return sliding.Window[sliding.TimestampCounter]{}, false
         }
-        w := windows[winIdx]
-        winIdx++
+        w := windows[0]
+        windows = windows[1:]
         return w, true
     }
 
