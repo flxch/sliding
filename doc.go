@@ -36,3 +36,10 @@
 //     (`AggregateFoldr`) accumulators (`R`), enabling general reduction types
 //     across windows.
 package sliding
+
+// TODOs
+//
+//   - Use deques instead of slices in Aggregate, AggregateInv, AggregateFoldl,
+//     AggregateFoldr.
+//
+//   - Support pipelines.
