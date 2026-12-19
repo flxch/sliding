@@ -1,12 +1,16 @@
 package sliding
 
+import (
+    "github.com/gammazero/deque"
+)
 
-// The function drop removes the suffix of elements in elems that are before the
-// window.  The resulting slice is returned.
-func drop[TS Timestamp[T], T, D any](elems []Element[TS, T, D], w Window[T]) []Element[TS, T, D] {
-    var i int
-    for i = 0; i < len(elems) && elems[i].Timestamp.Before(w); i++ { }
-    return elems[i:]
+
+// The function dropDeque removes the elements in elems that are before the
+// window.
+func drop[TS Timestamp[T], T, D any](elems *deque.Deque[Element[TS, T, D]], w Window[T]) {
+    for elems.Len() > 0 && elems.Front().Timestamp.Before(w) {
+        elems.PopFront()
+    }
 }
 
 // The function next returns the first stream element (timestamp and data item)
@@ -33,17 +37,18 @@ func next[TS Timestamp[T], T any, D any](in <-chan Element[TS, T, D], w Window[T
 }
 
 // The function aggregate returns the aggregation of the data items of the
-// elements that are not after the window in the slice elems with the operator
+// elements that are not after the window in the deque elems with the operator
 // op.  If there are no such elements, the zero value z is returned.
 // Almost a foldl.
-func aggregate[TS Timestamp[T], T, D any](op Op[D], z D, elems []Element[TS, T, D], w Window[T]) D {
-    if len(elems) == 0 || elems[0].Timestamp.After(w) {
+func aggregate[TS Timestamp[T], T, D any](op Op[D], z D, elems *deque.Deque[Element[TS, T, D]], w Window[T]) D {
+    if elems.Len() == 0 || elems.Front().Timestamp.After(w) {
         // Window with no elements.
         return z
     }
     // Aggregate data items of the elements that are contained in the window.
-    r := elems[0].Data
-    for _, elem := range elems[1:] {
+    r := elems.Front().Data
+    for i := 1; i < elems.Len(); i++ {
+        elem := elems.At(i)
         if elem.Timestamp.After(w) {
             break
         }
@@ -59,7 +64,7 @@ func aggregate[TS Timestamp[T], T, D any](op Op[D], z D, elems []Element[TS, T, 
 // the out channel.  If a window contains no element, Aggregate outputs the zero
 // value z on the out channel.
 func Aggregate[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<- D, op Op[D], z D, ws NextWindow[T]) {
-    elems := []Element[TS, T, D]{}
+    var elems deque.Deque[Element[TS, T, D]]
 
     // Process windows iteratively.  For each window, read all data elements
     // first until the window is complete.  Afterwards, aggregate them.
@@ -72,10 +77,10 @@ func Aggregate[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<
         }
 
         // Drop elements that are before the current window.
-        elems = drop(elems, w)
+        drop(&elems, w)
 
         for {
-            if n := len(elems); n > 0 && elems[n - 1].Timestamp.After(w) {
+            if elems.Len() > 0 && elems.Back().Timestamp.After(w) {
                 // If elems already contains an element that is after the
                 // current window, the window is complete.
                 break
@@ -88,11 +93,11 @@ func Aggregate[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<
                 // No new elements, but there may new windows.
                 break
             }
-            elems = append(elems, elem)
+            elems.PushBack(elem)
         }
 
         // Compute and send aggregation.
-        out <- aggregate(op, z, elems, w)
+        out <- aggregate(op, z, &elems, w)
     }
 }
 

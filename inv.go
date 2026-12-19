@@ -1,43 +1,46 @@
 package sliding
 
+import (
+    "github.com/gammazero/deque"
+)
+
 
 // Helper that reads stream elements from in and appends it to elems until
-// receving the first element that is not before bound.
-func read[TS Timestamp[T], T, D any](elems []Element[TS, T, D], in <-chan Element[TS, T, D], bound T) []Element[TS, T, D] {
+// receiving the first element that is not before bound.
+func read[TS Timestamp[T], T, D any](elems *deque.Deque[Element[TS, T, D]], in <-chan Element[TS, T, D], bound T) {
     w := Window[T]{Left: bound, Right: bound}
-    for len(elems) == 0 || elems[len(elems) - 1].Timestamp.Before(w) {
+    for elems.Len() == 0 || elems.Back().Timestamp.Before(w) {
         elem, ok := <-in
         if !ok {
             break
         }
-        elems = append(elems, elem)
+        elems.PushBack(elem)
     }
-    return elems
 }
 
 // Helper to find the index of the first element not before the given bound.
-func findLeft[TS Timestamp[T], T, D any](elems []Element[TS, T, D], bound T) int {
+func findLeft[TS Timestamp[T], T, D any](elems *deque.Deque[Element[TS, T, D]], bound T) int {
     w := Window[T]{Left: bound, Right: bound}
-    for i, elem := range elems {
-        if !elem.Timestamp.Before(w) {
+    for i := 0; i < elems.Len(); i++ {
+        if !elems.At(i).Timestamp.Before(w) {
             return i
         }
     }
-    return len(elems)
+    return elems.Len()
 }
 
 // Helper to find the right index.
-func findRight[TS Timestamp[T], T, D any](elems []Element[TS, T, D], w Window[T], currL int) int {
-    if currL >= len(elems) {
+func findRight[TS Timestamp[T], T, D any](elems *deque.Deque[Element[TS, T, D]], w Window[T], currL int) int {
+    if currL >= elems.Len() {
         return currL
     }
 
-    for i := currL; i < len(elems); i++ {
-        if elems[i].Timestamp.After(w) {
+    for i := currL; i < elems.Len(); i++ {
+        if elems.At(i).Timestamp.After(w) {
             return i
         }
     }
-    return len(elems)
+    return elems.Len()
 }
 
 // Helper to determine whether recomputing from scratch is cheaper than or
@@ -62,7 +65,7 @@ func AggregateInv[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out ch
     // Aggregated value for a window.
     var agg D
     // Buffer to hold stream elements for previous and current windows.
-    elems := []Element[TS, T, D]{}
+    var elems deque.Deque[Element[TS, T, D]]
     // Indices representing the range [prevL, prevR) of the previous window in
     // the buffer. Initialized to -1 to indicate no previous window exists.
     prevL, prevR := -1, -1
@@ -76,12 +79,12 @@ func AggregateInv[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out ch
 
         // Read stream elements into the buffer until the buffer covers the
         // window's right bound.
-        elems = read(elems, in, w.Right)
+        read(&elems, in, w.Right)
 
         // Find the index range [currL, currR) of elements contained in the
         // current window w.
-        currL := findLeft(elems, w.Left)
-        currR := findRight(elems, w, currL)
+        currL := findLeft(&elems, w.Left)
+        currR := findRight(&elems, w, currL)
 
         // Choose the cheaper option: recompute from scratch or update
         // incrementally using inv and op.
@@ -90,19 +93,19 @@ func AggregateInv[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out ch
             agg = z
         } else if recompute(prevL, prevR, currL, currR) {
             // Recompute the aggregation from scratch for the current window.
-            agg = elems[currL].Data
+            agg = elems.At(currL).Data
             for i := currL + 1; i < currR; i++ {
-                agg = op(agg, elems[i].Data)
+                agg = op(agg, elems.At(i).Data)
             }
         } else {
             // Update incrementally: apply inverse operator to elements leaving
             // the window on the left, and apply aggregation operator to
             // elements entering the window on the right.
             for i := prevL; i < currL; i++ {
-                agg = inv(agg, elems[i].Data)
+                agg = inv(agg, elems.At(i).Data)
             }
             for i := prevR; i < currR; i++ {
-                agg = op(agg, elems[i].Data)
+                agg = op(agg, elems.At(i).Data)
             }
         }
 
@@ -111,110 +114,11 @@ func AggregateInv[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out ch
 
         // Advance the buffer by discarding elements that are no longer needed,
         // and adjust window indices relative to the new buffer start.
-        elems = elems[max(0, currL):]
-        prevL = max(0, prevL - currL)
-        prevR = min(len(elems), max(0, currR - currL))
-    }
-}
-
-
-/*
-
-// OLD WINDOW TYPES:
-
-// Window of elements within a data stream.  Bounds must be nonnegative and the
-// right bound must not be smaller than the left bound.
-type Window struct {
-    Left  int
-    Right int
-}
-
-// Type of a function that provides the next element of a data stream.  If the
-// second return value is false, the stream has no next element.
-type Next[T any] func() (T, bool)
-
-
-type AggregationInv[T any] struct {
-    // Static.
-    in     <-chan T
-    op     Op[T]
-    inv    Op[T]
-    next   Next[Window]
-    // Dynamic.
-    skip   int
-    window Window
-    elems  []T
-    value  T
-}
-
-func NewAggregationInv[T any](in <-chan T, op, inv Op[T], ws Next[Window]) *AggregationInv[T] {
-    w, ok := ws()
-    if !ok {
-        // Special case: no window.
-        return nil
-    }
-    return &AggregationInv[T]{
-        in:     in,
-        op:     op,
-        inv:    inv,
-        next:   ws,
-        skip:   w.Left,
-        window: w,
-    }
-}
-
-
-func (aggreg *AggregationInv[T]) Step(elem T, out chan<- T) error {
-    if aggreg == nil {
-        // Special case: no window.
-        return nil
-    }
-    if aggreg.skip > 0 {
-        // Skip element since it is not contained in the current window.
-        aggreg.skip--
-        return nil
-    }
-
-    // Buffer newly received element, which is contained in the current window.
-    aggreg.elems = append(aggreg.elems, elem)
-    // Update aggregated value with newly received element.
-    aggreg.value  = aggreg.op(aggreg.value, elem)
-
-    // If the current window is complete, send aggregated value over output
-    // channel.
-    if len(aggreg.elems) == aggreg.window.Right - aggreg.window.Left + 1 {
-        w := aggreg.window
-
-        // Send aggregated values as long as the right window bound does not
-        // move.
-        for w.Right == aggreg.window.Right {
-            // Send aggregated value.
-            out <- aggreg.value
-            // Get next window.
-            var ok bool
-            if aggreg.window, ok = aggreg.next(); !ok {
-                return fmt.Errorf("no next window")
-            }
-
-            // Inverse aggregated value by buffered elements that are not
-            // anymore in the window.
-            for w.Left < aggreg.window.Left && len(aggreg.elems) > 0 {
-                aggreg.value = aggreg.inv(aggreg.value, aggreg.elems[0])
-                aggreg.elems = aggreg.elems[1:]
-                w.Left++
-            }
-
-            // If the buffered elements are nonempty, the current window
-            // contains the remaining buffered elements.  Otherwise, some
-            // element may need to be skipped before the stream reaches the
-            // window's left bound.
-            if len(aggreg.elems) == 0 {
-                aggreg.skip = aggreg.window.Left - w.Right - 1
-            }
+        dropCount := max(0, currL)
+        for i := 0; i < dropCount && elems.Len() > 0; i++ {
+            elems.PopFront()
         }
+        prevL = max(0, prevL - currL)
+        prevR = min(elems.Len(), max(0, currR - currL))
     }
-
-    return nil
 }
-
-*/
