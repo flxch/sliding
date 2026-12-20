@@ -39,7 +39,4 @@ package sliding
 
 // TODOs
 //
-//   - Use deques instead of slices in Aggregate, AggregateInv, AggregateFoldl,
-//     AggregateFoldr.
-//
 //   - Support pipelines.
