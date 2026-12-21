@@ -1,6 +1,6 @@
-github.com/flxch/container v0.0.0-20260405062623-45525c2fca09 h1:CTkDrnKzk+eyUoeMF25+shPBZ+xIDRJcEp6jNgC7/Tc=
-github.com/flxch/container v0.0.0-20260405062623-45525c2fca09/go.mod h1:4dAQ0mXJ7xJS/n9/x30zLS7FMPIwJw5Io3de497zFcs=
-github.com/flxch/pipeline v0.0.0-20260326180643-d3cb8d9a9613 h1:QElV1TBtGIYFl9QG7z3a6kexpRyLgv5Uza7bZ0AZWCI=
-github.com/flxch/pipeline v0.0.0-20260326180643-d3cb8d9a9613/go.mod h1:H8Ux/XuYoCr97rr97iDPyOmhpLaenx1etxX4rcxYzyE=
+github.com/flxch/container v0.0.0-20261218142510-0dcdcf6ae01e h1:oozLMPGR5aZPPpxYINmcUoWdZHRpEaJpeWTm8GX8fQg=
+github.com/flxch/container v0.0.0-20261218142510-0dcdcf6ae01e/go.mod h1:LH24g+cb05UWvbmbSaBn6dNlZtmhGkS8wMYpbg3jHtE=
+github.com/flxch/pipeline v0.3.0 h1:IkdPLb2TEGdDWDKJTqZF4Dcm0oNj/+Dn+ncGavyO0ZQ=
+github.com/flxch/pipeline v0.3.0/go.mod h1:OYgXtgBumRgwP/GlX2nhY5Ap4Bg2v+OFEIRDK+grJ3Q=
 github.com/gammazero/deque v1.2.6 h1:liPy6SmOOsb6ENM8akIGfCTULUltWxPFEZLJsOdTWTU=
 github.com/gammazero/deque v1.2.6/go.mod h1:b0Hd32YGkBkCvq+lAX5i2bKhsBc9AJNZvv4vqNqsvJc=
