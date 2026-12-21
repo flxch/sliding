@@ -1,22 +1,33 @@
 package median
 
-import (
-    "cmp"
-)
 
+// Order compares two values of type T. Cmp returns a negative number if
+// a < b, zero if a and b are equal, and a positive number if a > b. It must
+// be a consistent total order and must not modify its arguments. Values that
+// compare equal are treated as interchangeable.
+type Order[T any] interface {
+    Cmp(a, b T) int
+}
 
-// heap is a binary heap without interface boxing. It is a max-heap if max is
-// set and a min-heap otherwise.
-type heap[T cmp.Ordered] struct {
+// OrderFunc adapts a function to the Order interface.
+type OrderFunc[T any] func(a, b T) int
+
+func (f OrderFunc[T]) Cmp(a, b T) int { return f(a, b) }
+
+// heap is a binary heap without interface boxing of elements. It is a
+// max-heap if max is set and a min-heap otherwise.
+type heap[T any] struct {
     a   []T
+    ord Order[T]
     max bool
 }
 
 func (h *heap[T]) less(x, y T) bool {
+    c := h.ord.Cmp(x, y)
     if h.max {
-        return x > y
+        return c > 0
     }
-    return x < y
+    return c < 0
 }
 
 func (h *heap[T]) len() int { return len(h.a) }
@@ -39,6 +50,8 @@ func (h *heap[T]) pop() T {
     top := h.a[0]
     n := len(h.a) - 1
     h.a[0] = h.a[n]
+    var zero T
+    h.a[n] = zero // do not retain pointers
     h.a = h.a[:n]
     h.down(0)
     return top
@@ -62,48 +75,36 @@ func (h *heap[T]) down(i int) {
     }
 }
 
-func (h *heap[T]) heapify() {
-    for i := len(h.a)/2 - 1; i >= 0; i-- {
-        h.down(i)
-    }
-}
-
 // state is the mutable two-heap multiset: lo is a max-heap holding the lower
-// half, hi a min-heap holding the upper half.
-// Invariants: max(lo) <= min(hi); nlo == nhi or nlo == nhi+1; the tops of
-// both heaps are live (not lazily deleted).
-type state[T cmp.Ordered] struct {
-    lo, hi   heap[T]
-    nlo, nhi int       // live counts
-    dead     map[T]int // value -> pending lazy deletions
-    stale    int       // total pending deletions
+// half, hi a min-heap holding the upper half. dlo and dhi hold the values
+// whose removal is still pending in lo and hi, ordered like their main heap.
+// Invariants: max(lo) <= min(hi); nlo == nhi or nlo == nhi+1; every pending
+// deletion is contained in its main heap; the tops of lo and hi are live.
+type state[T any] struct {
+    ord      Order[T]
     mid      func(lo, hi T) T
+    lo, hi   heap[T]
+    dlo, dhi heap[T]
+    nlo, nhi int // live counts
 }
 
-func newState[T cmp.Ordered](mid func(lo, hi T) T) *state[T] {
+func newState[T any](ord Order[T], mid func(lo, hi T) T) *state[T] {
     return &state[T]{
-        lo:   heap[T]{max: true},
-        dead: make(map[T]int),
-        mid:  mid,
+        ord: ord,
+        mid: mid,
+        lo:  heap[T]{ord: ord, max: true},
+        hi:  heap[T]{ord: ord},
+        dlo: heap[T]{ord: ord, max: true},
+        dhi: heap[T]{ord: ord},
     }
 }
 
-func (s *state[T]) consume(v T) {
-    if s.dead[v]--; s.dead[v] == 0 {
-        delete(s.dead, v)
-    }
-    s.stale--
-}
-
-func (s *state[T]) pruneLo() {
-    for s.stale > 0 && s.lo.len() > 0 && s.dead[s.lo.top()] > 0 {
-        s.consume(s.lo.pop())
-    }
-}
-
-func (s *state[T]) pruneHi() {
-    for s.stale > 0 && s.hi.len() > 0 && s.dead[s.hi.top()] > 0 {
-        s.consume(s.hi.pop())
+// prune discards the tops of h and d while they are equal, that is, while
+// the top of h is a value whose removal is pending.
+func (s *state[T]) prune(h, d *heap[T]) {
+    for d.len() > 0 && h.len() > 0 && s.ord.Cmp(h.top(), d.top()) == 0 {
+        h.pop()
+        d.pop()
     }
 }
 
@@ -112,18 +113,18 @@ func (s *state[T]) rebalance() {
         s.hi.push(s.lo.pop())
         s.nlo--
         s.nhi++
-        s.pruneLo()
+        s.prune(&s.lo, &s.dlo)
     }
     for s.nlo < s.nhi {
         s.lo.push(s.hi.pop())
         s.nhi--
         s.nlo++
-        s.pruneHi()
+        s.prune(&s.hi, &s.dhi)
     }
 }
 
 func (s *state[T]) add(x T) {
-    if s.nlo == 0 || x <= s.lo.top() {
+    if s.nlo == 0 || s.ord.Cmp(x, s.lo.top()) <= 0 {
         s.lo.push(x)
         s.nlo++
     } else {
@@ -135,56 +136,48 @@ func (s *state[T]) add(x T) {
 
 // remove deletes one occurrence of x, which must be present.
 func (s *state[T]) remove(x T) {
-    s.dead[x]++
-    s.stale++
-    if x <= s.lo.top() {
+    if s.ord.Cmp(x, s.lo.top()) <= 0 {
+        s.dlo.push(x)
         s.nlo--
-        if x == s.lo.top() {
-            s.pruneLo()
-        }
+        s.prune(&s.lo, &s.dlo)
     } else {
+        s.dhi.push(x)
         s.nhi--
-        if x == s.hi.top() {
-            s.pruneHi()
-        }
+        s.prune(&s.hi, &s.dhi)
     }
     s.rebalance()
-    if s.stale > 32 && s.stale > s.nlo+s.nhi {
+    if stale := s.dlo.len() + s.dhi.len(); stale > 32 && stale > s.nlo+s.nhi {
         s.compact()
     }
 }
 
-// compact physically drops all stale entries in O(size). It runs only when
-// stale entries outnumber live ones, so it is amortized O(1) per removal and
-// bounds memory to O(window size) on unbounded streams.
+// compact physically drops all pending deletions. Popping a heap yields its
+// elements in order, so merging it with the deletion heap is a single pass,
+// and the result is already a valid heap. It runs only when stale entries
+// outnumber live ones, so it costs O(log n) amortized per removal and keeps
+// memory at O(window size) on unbounded streams.
 func (s *state[T]) compact() {
-    filter := func(h *heap[T]) {
-        out := h.a[:0]
-        for _, v := range h.a {
-            if s.dead[v] > 0 {
-                s.dead[v]--
+    squeeze := func(h, d *heap[T]) {
+        out := make([]T, 0, h.len()-d.len())
+        for h.len() > 0 {
+            x := h.pop()
+            if d.len() > 0 && s.ord.Cmp(x, d.top()) == 0 {
+                d.pop()
                 continue
             }
-            out = append(out, v)
+            out = append(out, x)
         }
-        h.a = out
-        h.heapify()
+        h.a, d.a = out, nil
     }
-    filter(&s.lo)
-    filter(&s.hi)
-    clear(s.dead)
-    s.stale = 0
-    // Equal values may have been dropped from the "other" heap, so
-    // recompute the counts from the physical sizes and rebalance.
-    s.nlo, s.nhi = s.lo.len(), s.hi.len()
-    s.rebalance()
+    squeeze(&s.lo, &s.dlo)
+    squeeze(&s.hi, &s.dhi)
 }
 
 // Agg is the window aggregate D. It is a value type: Median and N are a
 // snapshot that is safe to read after it has been sent on the out channel.
 // The heap state is private to the running aggregate inside AggregateInv;
 // buffered elements (st == nil) are never mutated.
-type Agg[T cmp.Ordered] struct {
+type Agg[T any] struct {
     Median T   // valid if N > 0
     N      int // number of elements in the window
     st     *state[T]
@@ -192,35 +185,27 @@ type Agg[T cmp.Ordered] struct {
 
 // Single lifts one data item to an Agg. Use it for Element.Data.
 // The zero value Agg[T]{} is the empty aggregate; pass it as z.
-func Single[T cmp.Ordered](x T) Agg[T] { return Agg[T]{Median: x, N: 1} }
+func Single[T any](x T) Agg[T] { return Agg[T]{Median: x, N: 1} }
 
-// Ops bundles op and inv with the function that combines the two middle
-// elements of an even-sized window.
-type Ops[T cmp.Ordered] struct {
+// Ops bundles op and inv with the order of the data and the function that
+// combines the two middle elements of an even-sized window.
+type Ops[T any] struct {
+    ord Order[T]
     mid func(lo, hi T) T
 }
 
-// NewOps returns Ops that use mid for even-sized windows. mid is only called
-// with lo <= hi.
-func NewOps[T cmp.Ordered](mid func(lo, hi T) T) Ops[T] {
-    return Ops[T]{mid: mid}
+// NewOps returns Ops that order values with ord and use mid for even-sized
+// windows. mid is only called with lo <= hi and must not modify its
+// arguments.
+func NewOps[T any](ord Order[T], mid func(lo, hi T) T) Ops[T] {
+    return Ops[T]{ord: ord, mid: mid}
 }
 
-// Lower and Upper are ready-made mid functions that pick the lower or the
-// upper of the two middle elements. They work for any ordered type.
-func Lower[T cmp.Ordered](lo, hi T) T { return lo }
-func Upper[T cmp.Ordered](lo, hi T) T { return hi }
+// Lower and Upper pick the lower or the upper of the two middle elements.
+func Lower[T any](lo, hi T) T { return lo }
+func Upper[T any](lo, hi T) T { return hi }
 
-func (o Ops[T]) promote(a Agg[T]) Agg[T] {
-    s := newState(o.mid)
-    if a.N == 1 {
-        s.add(a.Median)
-    }
-    a.st = s
-    return a
-}
-
-func refresh[T cmp.Ordered](a Agg[T]) Agg[T] {
+func refresh[T any](a Agg[T]) Agg[T] {
     s := a.st
     a.N = s.nlo + s.nhi
     switch {
@@ -241,7 +226,9 @@ func (o Ops[T]) Combine(a, b Agg[T]) Agg[T] {
         if a.N == 0 {
             return b
         }
-        a = o.promote(a)
+        s := newState(o.ord, o.mid)
+        s.add(a.Median)
+        a.st = s
     }
     a.st.add(b.Median)
     return refresh(a)

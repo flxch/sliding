@@ -2,6 +2,7 @@ package median_test
 
 import (
     "fmt"
+    "math/big"
     "github.com/flxch/sliding"
     "github.com/flxch/sliding/median"
 )
@@ -26,31 +27,28 @@ func counterWindows(size, count uint64) func() (sliding.Window[counter], bool) {
     }
 }
 
-// This example computes the median of floating-point values over a sliding
-// window of three elements, advancing by one element each time.
-func ExampleAggregateInv_median() {
-    type Elem = sliding.Element[counter, counter, median.Agg[float64]]
 
-    // The stream: one value per counter tick, timestamps 1 to 8.
-    values := []float64{5, 2, 8, 1, 9, 3, 7, 4}
+// Exact median of rational numbers, averaging the middle pair of even-sized
+// windows.
+func ExampleAggregateInv_medianRat() {
+    type Elem = sliding.Element[counter, counter, median.Agg[*big.Rat]]
+
+    values := []int64{5, 2, 8, 1, 9, 3, 7, 4}
     in := make(chan Elem, len(values))
     for i, v := range values {
         in <- Elem{
             Timestamp: sliding.NewTimestampCounter(uint64(i + 1)),
-            Data:      median.Single(v), // lift each item to a summary
+            Data:      median.Single(big.NewRat(v, 1)),
         }
     }
     close(in)
 
-    // For even-sized windows, take the average of the two middle elements.
-    // (With windows of three elements, mid is never needed here.)
-    ops := median.NewOps(func(lo, hi float64) float64 { return lo + (hi-lo)/2 })
+    ops := median.NewOps[*big.Rat](median.BigRat{}, median.BigRatMid)
 
-    // AggregateInv does not close out, so close it when it returns.
-    out := make(chan median.Agg[float64])
+    out := make(chan median.Agg[*big.Rat])
     go func() {
         sliding.AggregateInv(in, out, ops.Combine, ops.Remove,
-            median.Agg[float64]{}, counterWindows(3, 6))
+            median.Agg[*big.Rat]{}, counterWindows(4, 5))
         close(out)
     }()
 
@@ -59,56 +57,13 @@ func ExampleAggregateInv_median() {
             fmt.Println("empty")
             continue
         }
-        fmt.Println(a.Median)
+        fmt.Println(a.Median.RatString())
     }
 
     // Output:
+    // 7/2
     // 5
-    // 2
-    // 8
-    // 3
-    // 7
-    // 4
-}
-
-// This example computes the median of strings over a sliding window of four
-// elements. Because the windows have an even size, the lower of the two
-// middle strings is chosen.
-func ExampleAggregateInv_medianStrings() {
-    type Elem = sliding.Element[counter, counter, median.Agg[string]]
-
-    words := []string{"pear", "apple", "fig", "kiwi", "banana", "plum", "mango", "grape"}
-    in := make(chan Elem, len(words))
-    for i, w := range words {
-        in <- Elem{
-            Timestamp: sliding.NewTimestampCounter(uint64(i + 1)),
-            Data:      median.Single(w),
-        }
-    }
-    close(in)
-
-    // Strings cannot be averaged, so pick the lower middle element.
-    ops := median.NewOps(median.Lower[string])
-
-    out := make(chan median.Agg[string])
-    go func() {
-        sliding.AggregateInv(in, out, ops.Combine, ops.Remove,
-            median.Agg[string]{}, counterWindows(4, 5))
-        close(out)
-    }()
-
-    for a := range out {
-        if a.N == 0 {
-            fmt.Println("empty")
-            continue
-        }
-        fmt.Println(a.Median)
-    }
-
-    // Output:
-    // fig
-    // banana
-    // fig
-    // kiwi
-    // grape
+    // 11/2
+    // 5
+    // 11/2
 }
