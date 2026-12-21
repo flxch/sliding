@@ -65,7 +65,7 @@ func (ts *TimestampWallclock) Elapse(dur time.Duration) {
     if dur < 0 {
         panic("sliding.TimestampWallclock: negative time elapse")
     }
-    ts.timeAndDate.Add(dur)
+    ts.timeAndDate = ts.timeAndDate.Add(dur)
 }
 
 // Implementation of the interface Timestamp[TimestampWallclock]

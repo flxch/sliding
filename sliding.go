@@ -17,7 +17,7 @@ type Window[T any] struct {
 
 // A stream element carries a timestamp and some data.
 type Element[TS Timestamp[T], T, D any] struct {
-    Timestamp Timestamp[T]
+    Timestamp TS
     Data      D
 }
 
