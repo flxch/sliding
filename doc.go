@@ -37,6 +37,3 @@
 //     across windows.
 package sliding
 
-// TODOs
-//
-//   - Support pipelines.
