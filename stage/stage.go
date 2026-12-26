@@ -2,13 +2,17 @@ package stage
 
 import (
 	"context"
-	"iter"
-	"runtime/debug"
-	"sync"
+	"errors"
+	"fmt"
+	"time"
 
 	"github.com/flxch/pipeline"
 	"github.com/flxch/sliding"
 )
+
+// ErrLate is the error of a stage with the policy LateFail that has received a
+// late element.
+var ErrLate = errors.New("stage: late element")
 
 // A Result is the aggregation of the data items of one window.
 type Result[T, D any] struct {
@@ -36,178 +40,158 @@ func Stamp[In any, TS sliding.Timestamp[T], T, D any](p *pipeline.Pipeline, name
 // sliding.Aggregate.  For every window the stage outputs one Result, in window
 // order.  The pipeline-specific behavior is described in the package
 // documentation.
-func Aggregate[TS sliding.Timestamp[T], T, D any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op sliding.Op[D], z D, ws sliding.NextWindow[T], opts ...pipeline.Option) pipeline.Stream[Result[T, D]] {
-	return run(p, name, in, ws, opts, func(in <-chan sliding.Element[TS, T, D], out chan<- D, ws sliding.NextWindow[T]) {
-		sliding.Aggregate(in, out, op, z, ws)
-	})
+func Aggregate[TS sliding.Timestamp[T], T, D any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op sliding.Op[D], z D, ws sliding.NextWindow[T], opts ...Option) pipeline.Stream[Result[T, D]] {
+	return run(p, name, in, sliding.NewAggregator[TS, T](op, z, ws), opts)
 }
 
 // AggregateAssoc is like Aggregate but for an associative operator op; see
 // sliding.AggregateAssoc.
-func AggregateAssoc[TS sliding.Timestamp[T], T, D any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op sliding.Op[D], z D, ws sliding.NextWindow[T], opts ...pipeline.Option) pipeline.Stream[Result[T, D]] {
-	return run(p, name, in, ws, opts, func(in <-chan sliding.Element[TS, T, D], out chan<- D, ws sliding.NextWindow[T]) {
-		sliding.AggregateAssoc(in, out, op, z, ws)
-	})
+func AggregateAssoc[TS sliding.Timestamp[T], T, D any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op sliding.Op[D], z D, ws sliding.NextWindow[T], opts ...Option) pipeline.Stream[Result[T, D]] {
+	return run(p, name, in, sliding.NewAggregatorAssoc[TS, T](op, z, ws), opts)
 }
 
 // AggregateInv is like Aggregate but for an operator op with an inverse inv;
 // see sliding.AggregateInv.
-func AggregateInv[TS sliding.Timestamp[T], T, D any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op, inv sliding.Op[D], z D, ws sliding.NextWindow[T], opts ...pipeline.Option) pipeline.Stream[Result[T, D]] {
-	return run(p, name, in, ws, opts, func(in <-chan sliding.Element[TS, T, D], out chan<- D, ws sliding.NextWindow[T]) {
-		sliding.AggregateInv(in, out, op, inv, z, ws)
-	})
+func AggregateInv[TS sliding.Timestamp[T], T, D any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op, inv sliding.Op[D], z D, ws sliding.NextWindow[T], opts ...Option) pipeline.Stream[Result[T, D]] {
+	return run(p, name, in, sliding.NewAggregatorInv[TS, T](op, inv, z, ws), opts)
 }
 
 // AggregateFoldl is like Aggregate but folds the data items of a window from
 // the left with op and the initial value z; see sliding.AggregateFoldl.
-func AggregateFoldl[TS sliding.Timestamp[T], T, D, R any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op func(R, D) R, z R, ws sliding.NextWindow[T], opts ...pipeline.Option) pipeline.Stream[Result[T, R]] {
-	return run(p, name, in, ws, opts, func(in <-chan sliding.Element[TS, T, D], out chan<- R, ws sliding.NextWindow[T]) {
-		sliding.AggregateFoldl(in, out, op, z, ws)
-	})
+func AggregateFoldl[TS sliding.Timestamp[T], T, D, R any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op func(R, D) R, z R, ws sliding.NextWindow[T], opts ...Option) pipeline.Stream[Result[T, R]] {
+	return run(p, name, in, sliding.NewAggregatorFoldl[TS, T](op, z, ws), opts)
 }
 
 // AggregateFoldr is like Aggregate but folds the data items of a window from
 // the right with op and the initial value z; see sliding.AggregateFoldr.
-func AggregateFoldr[TS sliding.Timestamp[T], T, D, R any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op func(D, R) R, z R, ws sliding.NextWindow[T], opts ...pipeline.Option) pipeline.Stream[Result[T, R]] {
-	return run(p, name, in, ws, opts, func(in <-chan sliding.Element[TS, T, D], out chan<- R, ws sliding.NextWindow[T]) {
-		sliding.AggregateFoldr(in, out, op, z, ws)
-	})
+func AggregateFoldr[TS sliding.Timestamp[T], T, D, R any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], op func(D, R) R, z R, ws sliding.NextWindow[T], opts ...Option) pipeline.Stream[Result[T, R]] {
+	return run(p, name, in, sliding.NewAggregatorFoldr[TS, T](op, z, ws), opts)
 }
 
-// run adds a process stage that runs the channel-based algorithm algo.
+// checked returns v as a T.  If v is not nil and not a T, it records a build
+// error for the option and returns false.
+func checked[T any](p *pipeline.Pipeline, stage, option string, v any) (t T, ok bool) {
+	if v == nil {
+		return t, false
+	}
+	t, ok = v.(T)
+	if !ok {
+		p.AddBuildError(fmt.Errorf("%w: stage %q, option %s: got %T, want %T", pipeline.ErrOptionType, stage, option, v, t))
+	}
+	return t, ok
+}
+
+// run adds a process stage that drives the push aggregator agg.
 //
-// The algorithm runs in its own goroutine on private channels.  A feeder
-// goroutine moves the stream elements from the pipeline to the algorithm, and
-// the process goroutine moves the algorithm's output back, so that neither
-// side can block the other.  The window generator is wrapped by a guard that
-// makes the algorithm stop on an abort and at the end of the input, and that
-// records the windows so that results can be labeled.
-func run[TS sliding.Timestamp[T], T, D, R any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], ws sliding.NextWindow[T], opts []pipeline.Option, algo func(<-chan sliding.Element[TS, T, D], chan<- R, sliding.NextWindow[T])) pipeline.Stream[Result[T, R]] {
-	return p.AddProcess(name, in, func(ctx context.Context, items iter.Seq[sliding.Element[TS, T, D]], emit func(Result[T, R]) error) error {
-		g := &guard[TS, T]{ctx: ctx, next: ws}
-		inCh := make(chan sliding.Element[TS, T, D]) // feeder -> algorithm
-		outCh := make(chan R)                        // algorithm -> process
-		algoDone := make(chan struct{})
-		feedDone := make(chan struct{})
-		var algoErr error // set before algoDone is closed
-
-		go func() {
-			defer close(algoDone)
-			defer close(outCh)
-			defer func() {
-				if r := recover(); r != nil {
-					algoErr = &pipeline.PanicError{Value: r, Stack: debug.Stack()}
-				}
-			}()
-			algo(inCh, outCh, g.nextWindow)
-		}()
-
-		go func() {
-			defer close(feedDone)
-			defer close(inCh)
-			for e := range items {
-				g.observe(e.Timestamp)
-				select {
-				case inCh <- e:
-				case <-algoDone:
-					// The algorithm has finished (no more windows or a
-					// failure).  Keep consuming and discard the rest of the
-					// input, so that upstream stages do not block.
-				}
-			}
-			g.end() // before the deferred close(inCh), which signals EOF
-		}()
-
-		// Forward the results.  After a failed emit (abort), keep receiving so
-		// that the algorithm is not blocked on its output.
-		var emitErr error
-		for v := range outCh {
-			w, keep := g.take()
-			if keep && emitErr == nil {
-				emitErr = emit(Result[T, R]{Window: w, Value: v})
-			}
+// The aggregator runs in the goroutine of the process stage: there are no
+// helper goroutines and no private channels.  The loop waits for the next
+// element, the heartbeat, or the end of the pipeline.
+func run[TS sliding.Timestamp[T], T, D, R any](p *pipeline.Pipeline, name string, in pipeline.Stream[sliding.Element[TS, T, D]], agg *sliding.Aggregator[TS, T, D, R], opts []Option) pipeline.Stream[Result[T, R]] {
+	cfg := newConfig(opts)
+	isMark, _ := checked[func(D) bool](p, name, "WithMarks", cfg.isMark)
+	onLate, _ := checked[func(sliding.Element[TS, T, D])](p, name, "WithOnLate", cfg.onLate)
+	punct, _ := checked[func(sliding.Element[TS, T, D]) (TS, bool)](p, name, "WithPunctuation", cfg.punct)
+	var now func() TS
+	var interval time.Duration
+	if cfg.heartbeat != nil {
+		interval = cfg.heartbeat.interval
+		if interval <= 0 {
+			p.AddBuildError(fmt.Errorf("stage: stage %q: WithHeartbeat: interval must be positive", name))
+		} else {
+			now, _ = checked[func() TS](p, name, "WithHeartbeat", cfg.heartbeat.now)
 		}
-		<-algoDone
-		<-feedDone
-		if algoErr != nil {
-			return algoErr
+	}
+	skipEmpty, policy := cfg.skipEmpty, cfg.late
+
+	return p.AddProcess(name, in, func(ctx context.Context, items <-chan sliding.Element[TS, T, D], emit func(Result[T, R]) error) error {
+		var emitErr error
+		out := func(w sliding.Window[T], r R) {
+			if emitErr != nil || skipEmpty && agg.Empty() {
+				return
+			}
+			emitErr = emit(Result[T, R]{Window: w, Value: r})
+		}
+
+		var beat <-chan time.Time
+		if now != nil {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			beat = ticker.C
+		}
+
+		// handle processes one stream element.  It returns an error that ends
+		// the stage.
+		handle := func(e sliding.Element[TS, T, D]) error {
+			if isMark != nil && isMark(e.Data) {
+				agg.Advance(e.Timestamp, out) // outdated marks are ignored
+				return nil
+			}
+			if prog, ok := agg.Progress(); ok && sliding.Compare(e.Timestamp, prog) < 0 {
+				if onLate != nil {
+					onLate(e)
+				}
+				switch policy {
+				case LateFail:
+					return fmt.Errorf("%w: timestamp %v is before the progress %v", ErrLate, e.Timestamp, prog)
+				case LateLog:
+					lateLog(name, e.Timestamp)
+					return nil
+				case LateDrop:
+					return nil
+				}
+				// LateIgnore: fall through and push it.
+			}
+			agg.Push(e, out)
+			if punct != nil {
+				if ts, ok := punct(e); ok {
+					agg.Advance(ts, out)
+				}
+			}
+			return nil
+		}
+
+		for emitErr == nil {
+			var e sliding.Element[TS, T, D]
+			var ok bool
+			select {
+			case e, ok = <-items: // fast path: an element is ready
+			default:
+				select {
+				case e, ok = <-items:
+				case <-beat:
+					agg.Advance(now(), out)
+					continue
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			if !ok {
+				agg.Close(out) // end of the input: flush the windows up to the progress
+				return emitErr
+			}
+			if err := handle(e); err != nil {
+				return err
+			}
 		}
 		return emitErr
 	})
 }
 
-// A guard wraps the window generator of an algorithm.
-type guard[TS sliding.Timestamp[T], T any] struct {
-	ctx  context.Context
-	next sliding.NextWindow[T]
-
-	mu      sync.Mutex
-	pending []sliding.Window[T] // windows handed out whose result is not yet taken
-	last    TS                  // timestamp of the latest element
-	seen    bool                // whether last is valid
-	ended   bool                // whether the input has ended
-	stopped bool                // whether no more windows are handed out
-}
-
-func (g *guard[TS, T]) observe(ts TS) {
-	g.mu.Lock()
-	g.last, g.seen = ts, true
-	g.mu.Unlock()
-}
-
-func (g *guard[TS, T]) end() {
-	g.mu.Lock()
-	g.ended = true
-	g.mu.Unlock()
-}
-
-// nextWindow is the window generator seen by the algorithm.  It ends when the
-// pipeline is aborted, when the user's generator ends, and after take has found
-// that the input is over (see there).
-func (g *guard[TS, T]) nextWindow() (sliding.Window[T], bool) {
-	var none sliding.Window[T]
-	if g.ctx.Err() != nil {
-		return none, false
-	}
-	g.mu.Lock()
-	stopped := g.stopped
-	g.mu.Unlock()
-	if stopped {
-		return none, false
-	}
-	w, ok := g.next()
-	if !ok {
-		return none, false
-	}
-	g.mu.Lock()
-	g.pending = append(g.pending, w)
-	g.mu.Unlock()
-	return w, true
-}
-
-// take returns the window that belongs to the next result (the algorithms
-// output exactly one value per window they received, in order) and whether the
-// result is to be output.
+// MergeMin merges the streams ins of timestamped elements like pipeline's Merge
+// with the option pipeline.WithMergeMin: ordinary elements are forwarded
+// immediately, and the watermarks of the inputs are replaced by a watermark
+// that is the minimum of the latest watermarks of the open inputs; see
+// pipeline.WithMergeMin for the details.
 //
-// A window that lies after the last element is complete only when the input
-// has ended, since the algorithms wait for an element after the window
-// otherwise.  Such a window, and all following ones, cannot contain data, so
-// its result is dropped and the algorithm gets no more windows.  Without this
-// rule, an unbounded window generator would make the algorithm output windows
-// forever after the end of the input.  Deciding here, at the time of the
-// result and not when the window is requested, makes the outcome independent
-// of the timing of the goroutines.
-func (g *guard[TS, T]) take() (sliding.Window[T], bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	var w sliding.Window[T]
-	if len(g.pending) > 0 {
-		w = g.pending[0]
-		g.pending = g.pending[1:]
-	}
-	if g.stopped || g.ended && (!g.seen || g.last.Before(w)) {
-		g.stopped = true
-		return w, false
-	}
-	return w, true
+// isMark tells which data items are watermarks (the same function as for
+// WithMarks), and mark builds the data item of a watermark.  The merged
+// elements are interleaved, so they are not ordered by their timestamps even
+// if every input is.
+func MergeMin[TS sliding.Timestamp[T], T, D any](p *pipeline.Pipeline, name string, ins []pipeline.Stream[sliding.Element[TS, T, D]], isMark func(D) bool, mark func(TS) D, opts ...pipeline.Option) pipeline.Stream[sliding.Element[TS, T, D]] {
+	opt := pipeline.WithMergeMin(
+		func(e sliding.Element[TS, T, D]) (TS, bool) { return e.Timestamp, isMark(e.Data) },
+		func(ts TS) sliding.Element[TS, T, D] { return sliding.Element[TS, T, D]{Timestamp: ts, Data: mark(ts)} },
+		func(a, b TS) int { return sliding.Compare(a, b) },
+	)
+	return p.Merge(name, ins, append(opts[:len(opts):len(opts)], opt)...)
 }

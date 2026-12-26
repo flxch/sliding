@@ -1,6 +1,7 @@
 package stage_test
 
 import (
+	"math/rand"
 	"context"
 	"errors"
 	"slices"
@@ -371,5 +372,310 @@ func TestStampAndFold(t *testing.T) {
 	}
 	if want := []int{3, 5, 7, 4}; !slices.Equal(vs, want) {
 		t.Fatalf("got %v, want %v", vs, want)
+	}
+}
+
+// ---- Watermarks, late elements, heartbeat ----
+
+// A mark is an element with a negative data item; its timestamp is the
+// watermark.
+func isMark(v int) bool { return v < 0 }
+func mark(ts uint64) el { return mk(ts, -1) }
+
+// live is a running pipeline source -> stage -> results whose input the test
+// feeds by hand.  The results arrive on a channel.
+type live struct {
+	t       *testing.T
+	p       *pipeline.Pipeline
+	feed    chan el
+	results chan stage.Result[tc, int]
+}
+
+func newLive(t *testing.T, add func(*pipeline.Pipeline, pipeline.Stream[el]) pipeline.Stream[stage.Result[tc, int]]) *live {
+	p := pipeline.New(pipeline.WithBufferSize(0))
+	l := &live{t: t, p: p, feed: make(chan el), results: make(chan stage.Result[tc, int], 100)}
+	src := p.AddSource("src", func(ctx context.Context, emit func(el) error) error {
+		for e := range l.feed {
+			if err := emit(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	p.AddSink("sink", add(p, src), func(_ context.Context, r stage.Result[tc, int]) error {
+		l.results <- r
+		return nil
+	})
+	return l
+}
+
+func (l *live) next() stage.Result[tc, int] {
+	l.t.Helper()
+	select {
+	case r := <-l.results:
+		return r
+	case <-time.After(3 * time.Second):
+		l.t.Fatal("no result")
+		return stage.Result[tc, int]{}
+	}
+}
+
+func (l *live) none() {
+	l.t.Helper()
+	select {
+	case r := <-l.results:
+		l.t.Fatalf("unexpected result %+v", r)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func sum(a, b int) int { return a + b }
+
+func TestMarksCompleteWindowsWhileInputIsOpen(t *testing.T) {
+	l := newLive(t, func(p *pipeline.Pipeline, in pipeline.Stream[el]) pipeline.Stream[stage.Result[tc, int]] {
+		return stage.Aggregate(p, "agg", in, sum, 0, windows(1, 5, 5, -1), stage.WithMarks(isMark))
+	})
+	start(t, l.p)
+	l.feed <- mk(1, 10)
+	l.feed <- mk(3, 20)
+	l.none()            // [1,5] is not complete: an element at 5 or later could follow
+	l.feed <- mark(5)   // nothing earlier than 5 follows, but 5 itself may: still open
+	l.none()
+	l.feed <- mark(6) // now [1,5] is complete
+	if r := l.next(); r.Value != 30 || r.Window.Left != sliding.NewTimestampCounter(1) {
+		t.Fatalf("got %+v", r)
+	}
+	l.feed <- mark(3) // outdated: ignored
+	l.none()
+	l.feed <- mk(5, 99) // late: 5 < 6, dropped by default
+	l.feed <- mk(7, 1)
+	l.feed <- mark(20) // completes [6,10] (7), [11,15] and [16,20]? [16,20] needs 21
+	if r := l.next(); r.Value != 1 {
+		t.Fatalf("got %+v", r)
+	}
+	if r := l.next(); r.Value != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	l.none() // [16,20] is not complete before a mark after 20
+	close(l.feed)
+	// The input ends: the window [16,20] begins no later than the progress 20.
+	if r := l.next(); r.Window.Left != sliding.NewTimestampCounter(16) || r.Value != 0 {
+		t.Fatalf("got %+v", r)
+	}
+	if err := wait(t, l.p); err != nil {
+		t.Fatal(err)
+	}
+	l.none() // [21,25] lies beyond the progress and is dropped
+}
+
+func TestSkipEmpty(t *testing.T) {
+	elems := []el{mk(1, 1), mk(2, 2), mk(9, 9), mk(10, 10)}
+	got := runStage(t, elems, func(p *pipeline.Pipeline, in pipeline.Stream[el]) pipeline.Stream[stage.Result[tc, int]] {
+		return stage.Aggregate(p, "agg", in, sum, 0, windows(1, 2, 2, -1), stage.WithSkipEmpty())
+	})
+	var vals []int
+	for _, r := range got {
+		vals = append(vals, r.Value)
+	}
+	// Windows: [1,2] = 3, [3,4] [5,6] [7,8] are empty, [9,10] = 19.
+	if !slices.Equal(vals, []int{3, 19}) {
+		t.Fatalf("got %v", vals)
+	}
+}
+
+func TestLatePolicies(t *testing.T) {
+	elems := []el{mk(1, 1), mk(5, 5), mk(3, 100), mk(6, 6)} // the element at 3 is late
+	var seen []uint64
+	hook := stage.WithOnLate(func(e el) { seen = append(seen, e.Timestamp.ToInt()) })
+	run := func(opts ...stage.Option) []int {
+		got := runStage(t, elems, func(p *pipeline.Pipeline, in pipeline.Stream[el]) pipeline.Stream[stage.Result[tc, int]] {
+			return stage.Aggregate(p, "agg", in, sum, 0, windows(1, 10, 10, -1), append(opts, hook)...)
+		})
+		var v []int
+		for _, r := range got {
+			v = append(v, r.Value)
+		}
+		return v
+	}
+	if v := run(); !slices.Equal(v, []int{12}) {
+		t.Fatalf("drop: got %v", v)
+	}
+	if !slices.Equal(seen, []uint64{3}) {
+		t.Fatalf("hook saw %v", seen)
+	}
+	if v := run(stage.WithLatePolicy(stage.LateLog)); !slices.Equal(v, []int{12}) {
+		t.Fatalf("log: got %v", v)
+	}
+	if v := run(stage.WithLatePolicy(stage.LateIgnore)); !slices.Equal(v, []int{112}) {
+		t.Fatalf("ignore: got %v", v)
+	}
+
+	p := pipeline.New(pipeline.WithBufferSize(0))
+	src := p.AddSource("src", source(elems))
+	collect(p, "sink", stage.Aggregate(p, "agg", src, sum, 0, windows(1, 10, 10, -1), stage.WithLatePolicy(stage.LateFail)))
+	start(t, p)
+	if err := wait(t, p); !errors.Is(err, stage.ErrLate) {
+		t.Fatalf("fail: Wait = %v, want ErrLate", err)
+	}
+}
+
+func TestPunctuation(t *testing.T) {
+	// Every element completes the windows before its timestamp minus 2.
+	l := newLive(t, func(p *pipeline.Pipeline, in pipeline.Stream[el]) pipeline.Stream[stage.Result[tc, int]] {
+		return stage.Aggregate(p, "agg", in, sum, 0, windows(1, 3, 3, -1),
+			stage.WithPunctuation(func(e el) (tc, bool) {
+				ts := e.Timestamp.ToInt()
+				return sliding.NewTimestampCounter(ts), ts > 2 // the element itself as a mark
+			}))
+	})
+	start(t, l.p)
+	l.feed <- mk(1, 1)
+	l.feed <- mk(2, 2)
+	l.none()
+	l.feed <- mk(3, 3) // elements already complete [1,3] only when something after 3 arrives
+	l.none()
+	l.feed <- mk(4, 4) // an element after the window completes it
+	if r := l.next(); r.Value != 6 {
+		t.Fatalf("got %+v", r)
+	}
+	close(l.feed)
+	if err := wait(t, l.p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHeartbeatClosesWindowsWithoutInput(t *testing.T) {
+	var clock atomic.Uint64
+	l := newLive(t, func(p *pipeline.Pipeline, in pipeline.Stream[el]) pipeline.Stream[stage.Result[tc, int]] {
+		return stage.Aggregate(p, "agg", in, sum, 0, windows(0, 10, 10, -1),
+			stage.WithHeartbeat(5*time.Millisecond, func() tc { return sliding.NewTimestampCounter(clock.Load()) }))
+	})
+	start(t, l.p)
+	l.feed <- mk(3, 7)
+	l.none() // the clock is 0: the heartbeat's watermark does not complete [0,9]
+	clock.Store(12)
+	if r := l.next(); r.Value != 7 { // [0,9] is complete although no later element arrived
+		t.Fatalf("got %+v", r)
+	}
+	l.none()
+	clock.Store(35)
+	if r := l.next(); r.Value != 0 || r.Window.Left != sliding.NewTimestampCounter(10) {
+		t.Fatalf("got %+v", r)
+	}
+	close(l.feed)
+	if err := wait(t, l.p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOptionTypeMismatch(t *testing.T) {
+	p := pipeline.New()
+	src := p.AddSource("src", source(nil))
+	collect(p, "sink", stage.Aggregate(p, "agg", src, sum, 0, windows(1, 2, 2, 3),
+		stage.WithMarks(func(s string) bool { return s == "" }))) // the data type is int
+	if err := p.Start(context.Background()); !errors.Is(err, pipeline.ErrOptionType) {
+		t.Fatalf("Start = %v, want ErrOptionType", err)
+	}
+}
+
+func TestHeartbeatInvalidInterval(t *testing.T) {
+	p := pipeline.New()
+	src := p.AddSource("src", source(nil))
+	collect(p, "sink", stage.Aggregate(p, "agg", src, sum, 0, windows(1, 2, 2, 3),
+		stage.WithHeartbeat(0, func() tc { return sliding.NewTimestampCounter(0) })))
+	if err := p.Start(context.Background()); err == nil {
+		t.Fatal("Start accepted a zero interval")
+	}
+}
+
+// ---- Merge of marks, reordering by hand, aggregation ----
+
+// reorder is a hand-written reordering stage: it holds elements back until a
+// mark has passed them and then releases them in timestamp order.  It is what a
+// pipeline designer writes with AddProcess after a merge.
+func reorder(p *pipeline.Pipeline, name string, in pipeline.Stream[el]) pipeline.Stream[el] {
+	return p.AddProcess(name, in, func(ctx context.Context, ch <-chan el, emit func(el) error) error {
+		var buf []el
+		release := func(w tc, all bool) error {
+			slices.SortStableFunc(buf, func(a, b el) int { return sliding.Compare(a.Timestamp, b.Timestamp) })
+			n := 0
+			for n < len(buf) && (all || sliding.Compare(buf[n].Timestamp, w) < 0) {
+				if err := emit(buf[n]); err != nil {
+					return err
+				}
+				n++
+			}
+			buf = buf[n:]
+			return nil
+		}
+		for e := range pipeline.Seq(ctx, ch) {
+			if isMark(e.Data) {
+				if err := release(e.Timestamp, false); err != nil {
+					return err
+				}
+				if err := emit(e); err != nil {
+					return err
+				}
+			} else {
+				buf = append(buf, e)
+			}
+		}
+		return release(tc{}, true)
+	})
+}
+
+// A random ordered stream with a mark after every element.  The mark is the
+// element's timestamp: nothing earlier follows.
+func randomMarked(seed int64, n int) []el {
+	r := rand.New(rand.NewSource(seed))
+	var out []el
+	ts := uint64(1)
+	for i := 0; i < n; i++ {
+		ts += uint64(r.Intn(3))
+		out = append(out, mk(ts, 1+r.Intn(9)), mark(ts))
+	}
+	return out
+}
+
+func TestMergeMinReorderAggregate(t *testing.T) {
+	for seed := int64(0); seed < 30; seed++ {
+		a, b := randomMarked(seed*2, 40), randomMarked(seed*2+1, 25)
+
+		// Reference: all elements sorted, aggregated directly.
+		var all []el
+		for _, e := range append(slices.Clone(a), b...) {
+			if !isMark(e.Data) {
+				all = append(all, e)
+			}
+		}
+		slices.SortStableFunc(all, func(x, y el) int { return sliding.Compare(x.Timestamp, y.Timestamp) })
+		maxTS := all[len(all)-1].Timestamp
+		mkws := func() sliding.NextWindow[tc] { return windows(1, 4, 3, 200) }
+		ws := mkws()
+		wantRes := direct(all, func(in <-chan el, out chan<- int) { sliding.Aggregate(in, out, sum, 0, mkws()) })
+		for i := 0; ; i++ {
+			w, ok := ws()
+			if !ok || maxTS.Before(w) {
+				wantRes = wantRes[:i]
+				break
+			}
+		}
+
+		p := pipeline.New(pipeline.WithBufferSize(0))
+		sa := p.AddSource("a", source(a))
+		sb := p.AddSource("b", source(b))
+		merged := stage.MergeMin(p, "merge", []pipeline.Stream[el]{sa, sb}, isMark, func(ts tc) int { return -1 })
+		got := collect(p, "sink", stage.Aggregate(p, "agg", reorder(p, "reorder", merged), sum, 0, mkws(), stage.WithMarks(isMark)))
+		start(t, p)
+		if err := wait(t, p); err != nil {
+			t.Fatal(err)
+		}
+		var vals []int
+		for _, r := range *got {
+			vals = append(vals, r.Value)
+		}
+		if !slices.Equal(vals, wantRes) {
+			t.Fatalf("seed %d: got %v, want %v", seed, vals, wantRes)
+		}
 	}
 }

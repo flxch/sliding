@@ -5,11 +5,11 @@ import (
 )
 
 
-// Helper that reads stream elements from in and appends it to elems until
-// receiving the first element that is not before bound.
-func read[TS Timestamp[T], T, D any](elems *deque.Deque[Element[TS, T, D]], in <-chan Element[TS, T, D], bound T) {
-    w := Window[T]{Left: bound, Right: bound}
-    for elems.Len() == 0 || elems.Back().Timestamp.Before(w) {
+// Helper that reads stream elements from in and appends them to elems until
+// the buffer holds an element that is after the window w, i.e., until the window
+// is complete.  This is the same completion criterion as for Aggregate.
+func read[TS Timestamp[T], T, D any](elems *deque.Deque[Element[TS, T, D]], in <-chan Element[TS, T, D], w Window[T]) {
+    for elems.Len() == 0 || !elems.Back().Timestamp.After(w) {
         elem, ok := <-in
         if !ok {
             break
@@ -77,9 +77,9 @@ func AggregateInv[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out ch
             return
         }
 
-        // Read stream elements into the buffer until the buffer covers the
-        // window's right bound.
-        read(&elems, in, w.Right)
+        // Read stream elements into the buffer until the window is complete,
+        // i.e., until the buffer holds an element after the window.
+        read(&elems, in, w)
 
         // Find the index range [currL, currR) of elements contained in the
         // current window w.

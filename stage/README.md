@@ -11,7 +11,7 @@ go get github.com/flxch/sliding
 ```
 
 Requires Go 1.27 (the `pipeline` package uses generic methods) and a version of
-`pipeline` that has `AddProcess`.
+`pipeline` with the raw-channel `AddProcess` and `Merge` options.
 
 ## Example
 
@@ -134,8 +134,8 @@ type Result[T, D any] struct {
 }
 ```
 
-They accept the usual `pipeline.Option`s (for example `WithBufferSize` and
-`WithLogger`).  The operators `op`, `inv`, the neutral element `z`, and the
+They take `stage.Option`s (see [Options](#options)); pipeline options such as
+`WithBufferSize` and `WithLogger` are passed with `stage.Pipeline(...)`.  The operators `op`, `inv`, the neutral element `z`, and the
 window generator `ws` have the same meaning as in `sliding`; see its
 documentation for the requirements on them.  The functions are package-level
 because Go does not allow adding methods to `pipeline.Pipeline` from another
@@ -144,24 +144,73 @@ package.
 Elements can also come from a stage that already produces
 `sliding.Element` values; `Stamp` is only a convenience for the common case.
 
+## Options
+
+| Option | Meaning |
+|---|---|
+| `Pipeline(opts...)` | Pass `pipeline.Option`s (buffer size, logger, error policy, ...) to the underlying stage |
+| `WithMarks(isMark)` | Elements whose data `isMark` recognizes are watermarks; they are not aggregated |
+| `WithPunctuation(f)` | `f` derives a watermark from an element |
+| `WithHeartbeat(interval, now)` | Every `interval`, `now()` is a watermark; closes windows without input |
+| `WithLatePolicy(p)` | What to do with an element earlier than the progress: `LateDrop` (default), `LateLog`, `LateFail`, `LateIgnore` |
+| `WithOnLate(fn)` | Hook for every late element |
+| `WithSkipEmpty()` | Output nothing for windows without elements |
+
+Options that depend on the element types are checked when the stage is added;
+a mismatch makes `Start` return an error that wraps `pipeline.ErrOptionType`.
+
+`MergeMin(p, name, ins, isMark, mark)` merges several element streams so that
+the merged watermark is the minimum of the inputs' latest watermarks.
+
 ## Semantics
 
 **Input order.**  As in `sliding`, the elements must arrive in timestamp order,
 and the windows must move to the right.  The window generator is called from
-the stage's own goroutine only, so it may keep state without locks.
+the stage's own goroutine only, so it may keep state without locks.  The
+pipeline does not order elements: after a `Merge`, the pipeline designer
+restores the order, for example with an `AddProcess` stage that holds elements
+back until a watermark has passed them (the test `TestMergeMinReorderAggregate`
+shows one).
 
-**When a window is output.**  A window is output when the stream has passed it
-(an element after the window has arrived) or when the input has ended.  A quiet
-stream therefore delays the output of the last window until the next element or
-the end of the input.  The stage does not use timers; for wallclock-driven
-output, feed it heartbeat elements that carry the current time.
+**Progress and late elements.**  The stage tracks the progress: the timestamp
+of the latest element or watermark.  An element earlier than the progress is
+late, and the late policy decides what happens (default: drop).  Equal
+timestamps are not late.
+
+**Watermarks.**  A watermark with timestamp W means "no element with a
+timestamp earlier than W follows".  It completes every window whose right bound
+is before W (the same test as for an element).  The pipeline designer chooses
+the data type, for example
+
+```go
+type Msg struct {
+	Mark bool
+	V    float64
+}
+```
+
+and `WithMarks(func(m Msg) bool { return m.Mark })`.  Stages in between must
+forward marks (user code in `AddMap` and `AddFilter` sees them), and the default
+error policy `SkipItem` would silently drop a mark whose stage function failed,
+so use `FailFast` there.  `Tee` copies marks; `Merge` needs `MergeMin`.  A
+watermark that is not later than the progress is outdated and ignored.
+The stage's results carry no watermarks.
+
+**When a window is output.**  A window is output when an element after it has
+arrived, when a watermark has passed it, or when the input has ended.  Without
+watermarks, a quiet stream delays the last window until the next element or the
+end of the input.  `WithHeartbeat` closes windows by the clock.  Heartbeat and
+watermark timestamps must stay behind the timestamps of elements still to come,
+because such elements are late afterwards; subtract a lag in `now`.
 
 **End of input.**  The input ends when all sources have finished or `Stop` was
-called.  The stage then outputs the remaining windows that begin at or before the
-timestamp of the last element; the final windows may be partial.  Windows
-after the last element are not output, even if the window generator would
-return more, so an unbounded generator is fine.  Windows without elements before
-that point yield the neutral element `z`.  An empty input yields no results.
+called.  The stage then outputs the remaining windows that begin at or before
+the progress; the final windows may be partial.  Windows after the progress are
+not output, even if the window generator would return more, so an unbounded
+generator is fine.  Windows without elements before that point yield the
+neutral element `z` (or nothing with `WithSkipEmpty`).  An empty input yields no
+results.  After a long gap, a watermark far ahead of the last window makes the
+stage output one result per skipped window.
 
 **Windows ending early.**  If the window generator ends before the input, the
 stage outputs no more results and discards the rest of the input, so upstream
@@ -169,30 +218,23 @@ stages never block.  The stage finishes when the input ends.
 
 **Abort.**  If the pipeline is aborted (context cancelled, `Abort`, a
 `FailFast` error, an expired `Shutdown` deadline), the stage stops without
-finishing the current window; its helper goroutines exit as soon as the
-current operator call returns.  A `Stop` is not
-an abort: the stage drains and outputs its results.
+finishing the current window.  A `Stop` is not an abort: the stage drains and
+outputs its results.
 
 **Errors.**  A panic in an operator is recovered and ends the stage like an
 error: the rest of the input is discarded, the output closes, and
 `Pipeline.Wait` returns a `*pipeline.StageError` that wraps a
-`*pipeline.PanicError`.
+`*pipeline.PanicError`.  A late element with `LateFail` ends the stage with
+`stage.ErrLate`.
 
 ## How it works
 
-The algorithms in `sliding` are blocking functions on channels that know
-nothing about contexts or pipelines.  Each stage is a `pipeline.AddProcess`
-stage that runs the algorithm in its own goroutine on private channels:
-
-- a feeder goroutine moves elements from the pipeline to the algorithm and, once
-  the algorithm has finished, discards the remaining input;
-- the stage goroutine receives the algorithm's results, pairs each with its
-  window, and emits it downstream;
-- a guard around the window generator stops the algorithm on an abort and at
-  the end of the input, and remembers which window each result belongs to.
-
-The channel hand-offs add some overhead per element and per window.  For
-tight loops without a pipeline, call the `sliding` functions directly.
+Each stage is one `pipeline.AddProcess` goroutine that drives a push-based
+`sliding.Aggregator`: it pushes every element, announces watermarks with
+`Advance`, and calls `Close` when the input ends.  The aggregator emits a
+result for every window that becomes complete.  There are no helper goroutines
+and no private channels, and the loop waits for the input and the heartbeat
+timer in one `select` (with a non-blocking receive first).
 
 ## Testing
 
@@ -201,5 +243,6 @@ go test -race ./...
 ```
 
 The tests compare every stage with the corresponding `sliding` function on the
-same input, and cover unbounded windows, gaps, graceful stop, abort,
-and operator panics.
+same input, and cover unbounded windows, gaps, graceful stop, abort, operator
+panics, watermarks, heartbeats, late policies, option type errors, and a merge
+of marked streams with a hand-written reordering stage.

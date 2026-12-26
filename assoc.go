@@ -115,7 +115,7 @@ func (t *tree[T, D]) children() (*tree[T, D], *tree[T, D]) {
 
 type slider[TS Timestamp[T], T, D any] struct {
     op   Op[option.Option[D]]
-    in   <-chan Element[TS, T, D]
+    pull func() (Element[TS, T, D], bool) // next stream element; false if there is none
     peek *Element[TS, T, D]
     pool sync.Pool
 }
@@ -158,7 +158,7 @@ func (S *slider[TS, T, D]) put(t *tree[T, D]) {
 // false if the input channel is closed.
 func (S *slider[TS, T, D]) skip(w Window[T]) bool {
     for S.peek == nil || S.peek.Timestamp.Before(w) {
-        if elem, ok := <-S.in; !ok {
+        if elem, ok := S.pull(); !ok {
             return false
         } else {
             S.peek = &elem
@@ -170,7 +170,7 @@ func (S *slider[TS, T, D]) skip(w Window[T]) bool {
 // next reads the stream element.
 func (S *slider[TS, T, D]) next() {
     if S.peek == nil {
-        if elem, ok := <-S.in; !ok {
+        if elem, ok := S.pull(); !ok {
             S.peek = nil
         } else {
             S.peek = &elem
@@ -253,7 +253,10 @@ func (S *slider[TS, T, D]) slide(w Window[T], t *tree[T, D]) *tree[T, D] {
 //            0 <= l0 <= l1 <= ...  and  0 <= r0 <= r1 <= ...  and  li <= ri.
 func AggregateAssoc[TS Timestamp[T], T, D any](in <-chan Element[TS, T, D], out chan<- D, op Op[D], z D, ws NextWindow[T]) {
     S := slider[TS, T, D]{
-        in:   in,
+        pull: func() (Element[TS, T, D], bool) {
+            elem, ok := <-in
+            return elem, ok
+        },
         op:   option.LiftOp(op),
         pool: sync.Pool{
             New: func() any { return nil },
