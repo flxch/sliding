@@ -159,9 +159,12 @@ such as `BigRatMid` or `func(lo, hi float64) float64 { return lo + (hi-lo)/2 }`.
 `AggregateInv` keeps stream elements in a buffer and passes them to `op` and
 `inv` repeatedly.  The package relies on the following:
 
-- It works with `AggregateInv` only.  The second argument of `Combine` and
+- It works with `AggregateInv` and its push-based counterpart
+  `sliding.NewAggregatorInv` only.  The second argument of `Combine` and
   `Remove` must be a single element created by `Single`, never a merged
-  aggregate, which `AggregateInv` guarantees and `AggregateAssoc` does not.
+  aggregate, which these guarantee and `AggregateAssoc` does not.
+- The elements must arrive in timestamp order, as for all algorithms of
+  `sliding`; a window is complete once an element after it has arrived.
 - `Remove` is only called for elements that are currently in the window.
 - Values lifted with `Single` are not modified afterwards.  The heaps store
   your values, not copies, which matters for pointer types such as `*big.Int`.
@@ -169,6 +172,14 @@ such as `BigRatMid` or `func(lo, hi float64) float64 { return lo + (hi-lo)/2 }`.
   the package.  Read it immediately, or copy it if you need it after the next
   window.  (`Median` and `N` themselves are a snapshot and safe to read after
   the aggregate has been sent on a channel.)
+
+## Use with the push aggregator
+
+`sliding.NewAggregatorInv(ops.Combine, ops.Remove, median.Agg[float64]{}, windows)`
+gives an `Aggregator` with the same operators.  The caller pushes the elements
+and receives the windows through a callback, without a goroutine or a channel.
+Check `Agg.N` as with the channel version: a window without elements yields the
+zero aggregate.
 
 ## Use in pipelines
 
@@ -184,6 +195,11 @@ stamped := stage.Stamp(p, "stamp", readings, func(r Reading) (sliding.TimestampU
 medians := stage.AggregateInv(p, "median", stamped, ops.Combine, ops.Remove,
 	median.Agg[float64]{}, windows)
 ```
+
+The stage drops late elements by default (see the `stage` README), outputs an
+empty window as the zero aggregate, and with `stage.WithSkipEmpty()` outputs
+nothing for it.  `stage.WithHeartbeat` and watermarks close windows of a quiet
+stream.
 
 ## Implementation
 

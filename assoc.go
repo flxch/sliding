@@ -69,16 +69,21 @@ func combine[T, D any](get func() *tree[T, D], op Op[option.Option[D]], t1, t2 *
     }
 }
 
+// discharge clears the aggregation of t (the tree is kept for its structure and
+// window bounds only) and returns t.
 func discharge[T, D any](t *tree[T, D]) *tree[T, D] {
     t.data.aggregation = option.None[D]()
     return t
 }
 
 
+// isLeaf reports whether t is the empty tree.
 func (t *tree[T, D]) isLeaf() bool {
     return t == nil
 }
 
+// extract returns the aggregated value of t.  It panics for the empty tree and
+// for a tree whose value was cleared.
 func (t *tree[T, D]) extract() D {
     if t.isLeaf() || t.data.aggregation.IsNone() {
         panic("sliding.AggregateAssoc: no aggregated value at tree")
@@ -86,6 +91,7 @@ func (t *tree[T, D]) extract() D {
     return t.data.aggregation.Value()
 }
 
+// from returns the left bound of the window of t as a timestamp.
 func (t *tree[T, D]) from() Timestamp[T] {
     if t.isLeaf() {
         panic("sliding.AggregateAssoc: no timespan at tree")
@@ -97,6 +103,7 @@ func (t *tree[T, D]) from() Timestamp[T] {
     return from
 }
 
+// to returns the right bound of the window of t as a timestamp.
 func (t *tree[T, D]) to() Timestamp[T] {
     if t.isLeaf() {
         panic("sliding.AggregateAssoc: no timespan at tree")
@@ -108,11 +115,15 @@ func (t *tree[T, D]) to() Timestamp[T] {
     return to
 }
 
+// children returns the left and the right subtree of t.
 func (t *tree[T, D]) children() (*tree[T, D], *tree[T, D]) {
     return t.left, t.right
 }
 
 
+// slider holds the state of AggregateAssoc: the operator, the source of the
+// stream elements, one element of look-ahead, and a pool of tree nodes that are
+// reused to save allocations.
 type slider[TS Timestamp[T], T, D any] struct {
     op   Op[option.Option[D]]
     pull func() (Element[TS, T, D], bool) // next stream element; false if there is none

@@ -11,6 +11,7 @@ import (
 // consistently.
 type Ordered[T cmp.Ordered] struct{}
 
+// Cmp compares a and b with cmp.Compare.
 func (Ordered[T]) Cmp(a, b T) int { return cmp.Compare(a, b) }
 
 // Orders and mid functions for the math/big types.
@@ -20,6 +21,8 @@ type (
     BigRat   struct{}
 )
 
+// Cmp methods of BigInt, BigFloat and BigRat compare with the Cmp method of the
+// math/big type.
 func (BigInt) Cmp(a, b *big.Int) int     { return a.Cmp(b) }
 func (BigFloat) Cmp(a, b *big.Float) int { return a.Cmp(b) }
 func (BigRat) Cmp(a, b *big.Rat) int     { return a.Cmp(b) }

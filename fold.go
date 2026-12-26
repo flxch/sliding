@@ -70,6 +70,7 @@ func AggregateFoldr[TS Timestamp[T], T, D, R any](in <-chan Element[TS, T, D], o
 }
 
 
+// foldl folds all data items in elems from the left with op, starting at z.
 func foldl[TS Timestamp[T], T, D, R any](op func(R, D) R, z R, elems *deque.Deque[Element[TS, T, D]]) R {
     for i := 0; i < elems.Len(); i++ {
         z = op(z, elems.At(i).Data)
@@ -77,6 +78,8 @@ func foldl[TS Timestamp[T], T, D, R any](op func(R, D) R, z R, elems *deque.Dequ
     return z
 }
 
+// aggregateFoldl folds the data items of the elements in elems that are not
+// after the window w from the left.  If there are none, it returns z.
 func aggregateFoldl[TS Timestamp[T], T, D, R any](op func(R, D) R, z R, elems *deque.Deque[Element[TS, T, D]], w Window[T]) R {
     if elems.Len() == 0 || elems.Front().Timestamp.After(w) {
         return z
@@ -99,6 +102,7 @@ func aggregateFoldl[TS Timestamp[T], T, D, R any](op func(R, D) R, z R, elems *d
     return res
 }
 
+// foldr folds all data items in elems from the right with op, starting at z.
 func foldr[TS Timestamp[T], T, D, R any](op func(D, R) R, z R, elems *deque.Deque[Element[TS, T, D]]) R {
     for i := elems.Len() - 1; i >= 0; i-- {
        z = op(elems.At(i).Data, z)
@@ -106,6 +110,8 @@ func foldr[TS Timestamp[T], T, D, R any](op func(D, R) R, z R, elems *deque.Dequ
     return z
 }
 
+// aggregateFoldr folds the data items of the elements in elems that are not
+// after the window w from the right.  If there are none, it returns z.
 func aggregateFoldr[TS Timestamp[T], T, D, R any](op func(D, R) R, z R, elems *deque.Deque[Element[TS, T, D]], w Window[T]) R {
     if elems.Len() == 0 || elems.Front().Timestamp.After(w) {
         return z

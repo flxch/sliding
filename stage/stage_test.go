@@ -1,9 +1,9 @@
 package stage_test
 
 import (
-	"math/rand"
 	"context"
 	"errors"
+	"math/rand"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -438,8 +438,8 @@ func TestMarksCompleteWindowsWhileInputIsOpen(t *testing.T) {
 	start(t, l.p)
 	l.feed <- mk(1, 10)
 	l.feed <- mk(3, 20)
-	l.none()            // [1,5] is not complete: an element at 5 or later could follow
-	l.feed <- mark(5)   // nothing earlier than 5 follows, but 5 itself may: still open
+	l.none()          // [1,5] is not complete: an element at 5 or later could follow
+	l.feed <- mark(5) // nothing earlier than 5 follows, but 5 itself may: still open
 	l.none()
 	l.feed <- mark(6) // now [1,5] is complete
 	if r := l.next(); r.Value != 30 || r.Window.Left != sliding.NewTimestampCounter(1) {

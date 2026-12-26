@@ -16,14 +16,17 @@ type TimestampCounter struct {
     value uint64 // the value of the counter
 }
 
+// NewTimestampCounter returns the counter timestamp n.
 func NewTimestampCounter(n uint64) TimestampCounter {
     return TimestampCounter{value: n}
 }
 
+// ToInt returns the value of the counter.
 func (ts TimestampCounter) ToInt() uint64 {
     return ts.value
 }
 
+// Increment adds one to the counter.  It panics on an overflow.
 func (ts *TimestampCounter) Increment() {
     if ts.value == math.MaxUint64 {
         panic("sliding.TtimestampCounter: counter overflow")
@@ -31,6 +34,7 @@ func (ts *TimestampCounter) Increment() {
     ts.value++
 }
 
+// Reset sets the counter to 0.
 func (ts *TimestampCounter) Reset() {
     ts.value = 0
 }
@@ -40,10 +44,12 @@ func (ts TimestampCounter) Before(w Window[TimestampCounter]) bool {
     return ts.value < w.Left.value
 }
 
+// After reports whether the counter is greater than the right bound of w.
 func (ts TimestampCounter) After(w Window[TimestampCounter]) bool {
     return ts.value > w.Right.value
 }
 
+// Value returns the timestamp itself (see Timestamp).
 func (ts TimestampCounter) Value() TimestampCounter {
     return ts
 }
@@ -55,12 +61,14 @@ type TimestampWallclock struct {
     timeAndDate time.Time // the clock's time of the day and the date
 }
 
+// NewTimestampWallclock returns the wallclock timestamp t.
 func NewTimestampWallclock(t time.Time) TimestampWallclock {
     return TimestampWallclock{
         timeAndDate: t,
     }
 }
 
+// Elapse advances the timestamp by dur.  It panics if dur is negative.
 func (ts *TimestampWallclock) Elapse(dur time.Duration) {
     if dur < 0 {
         panic("sliding.TimestampWallclock: negative time elapse")
@@ -73,10 +81,12 @@ func (ts TimestampWallclock) Before(w Window[TimestampWallclock]) bool {
     return ts.timeAndDate.Before(w.Left.timeAndDate)
 }
 
+// After reports whether the time is after the right bound of w.
 func (ts TimestampWallclock) After(w Window[TimestampWallclock]) bool {
     return ts.timeAndDate.After(w.Right.timeAndDate)
 }
 
+// Value returns the timestamp itself (see Timestamp).
 func (ts TimestampWallclock) Value() TimestampWallclock {
     return ts
 }
@@ -90,6 +100,8 @@ type TimestampUnix struct {
     nsec uint64 // nanoseconds for higher precision [0..999_999_999]
 }
 
+// NewTimestampUnix returns the timestamp of s seconds and ns nanoseconds after the
+// Unix epoch.  ns should be less than one second (see IsValid).
 func NewTimestampUnix(s, ns uint64) TimestampUnix {
     return TimestampUnix{
         sec:  s,
@@ -97,14 +109,18 @@ func NewTimestampUnix(s, ns uint64) TimestampUnix {
     }
 }
 
+// Integral returns the whole seconds since the Unix epoch.
 func (ts TimestampUnix) Integral() uint64 {
     return ts.sec
 }
 
+// Fractional returns the nanoseconds within the second.
 func (ts TimestampUnix) Fractional() uint64 {
     return ts.nsec
 }
 
+// ToTime converts the timestamp to a time.Time.  It returns an error if the
+// seconds do not fit into an int64.
 func (ts TimestampUnix) ToTime() (time.Time, error) {
     sec := int64(ts.sec)
     if sec < 0 {
@@ -113,10 +129,12 @@ func (ts TimestampUnix) ToTime() (time.Time, error) {
     return time.Unix(sec, int64(ts.nsec)), nil
 }
 
+// IsValid reports whether the nanoseconds are less than one second.
 func (ts TimestampUnix) IsValid() bool {
     return ts.nsec <= 999_999_999
 }
 
+// Elapse advances the timestamp by dur.  It panics if dur is negative.
 func (ts *TimestampUnix) Elapse(dur time.Duration) {
     if dur < 0 {
         panic("sliding.TimestampUnix: negative time elapse")
@@ -134,10 +152,12 @@ func (ts TimestampUnix) Before(w Window[TimestampUnix]) bool {
     return ts.sec < w.Left.sec || ts.sec == w.Left.sec && ts.nsec < w.Left.nsec
 }
 
+// After reports whether the timestamp is after the right bound of w.
 func (ts TimestampUnix) After(w Window[TimestampUnix]) bool {
     return ts.sec > w.Right.sec || ts.sec == w.Right.sec && ts.nsec > w.Right.nsec
 }
 
+// Value returns the timestamp itself (see Timestamp).
 func (ts TimestampUnix) Value() TimestampUnix {
     return ts
 }

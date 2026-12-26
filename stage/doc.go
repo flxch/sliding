@@ -55,4 +55,28 @@
 //
 // A stage is one pipeline.AddProcess goroutine that drives a push-based
 // sliding.Aggregator.  There are no helper goroutines and no private channels.
+//
+// # To do
+//
+//   - Late elements are only reported by the hook of [WithOnLate]; there is no
+//     counter in the pipeline statistics.  [LateLog] logs with slog.Default and
+//     should use the logger of the pipeline.
+//   - The results carry no watermarks, so a second timed stage behind an
+//     aggregation cannot progress through marks.  An option that makes the stage
+//     forward the progress as a mark could change that.
+//   - There is no reorder stage.  After a merge, the pipeline designer must
+//     restore the order (see TestMergeMinReorderAggregate for an example); a
+//     library stage that holds elements back until a watermark has passed them,
+//     with a late policy, is future work.  Its home is open: this package or a
+//     package of its own.  The generic order check WithOrderCheck of the
+//     pipeline is planned as well.
+//   - WithHeartbeat is periodic only; there is no idle variant.  Heartbeats on
+//     the Stamp stage with pipeline.WithTick are possible but have no example.
+//   - A watermark far ahead of the last window makes the stage output one result
+//     per skipped window, and WithSkipEmpty still iterates over them.
+//   - The cost of the late check (one Compare per element) and of the marks has
+//     not been benchmarked separately.
+//   - The tests with heartbeats use real timers; use testing/synctest.
+//   - The code was tested on a derived Go 1.24 tree only; run the tests with
+//     Go 1.27.
 package stage

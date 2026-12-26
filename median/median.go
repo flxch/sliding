@@ -12,6 +12,7 @@ type Order[T any] interface {
 // OrderFunc adapts a function to the Order interface.
 type OrderFunc[T any] func(a, b T) int
 
+// Cmp calls f.
 func (f OrderFunc[T]) Cmp(a, b T) int { return f(a, b) }
 
 // heap is a binary heap without interface boxing of elements. It is a
@@ -22,6 +23,7 @@ type heap[T any] struct {
     max bool
 }
 
+// less reports whether x belongs nearer to the top than y.
 func (h *heap[T]) less(x, y T) bool {
     c := h.ord.Cmp(x, y)
     if h.max {
@@ -30,9 +32,12 @@ func (h *heap[T]) less(x, y T) bool {
     return c < 0
 }
 
+// len returns the number of elements; top returns the top element, which must
+// exist.
 func (h *heap[T]) len() int { return len(h.a) }
 func (h *heap[T]) top() T   { return h.a[0] }
 
+// push adds x and restores the heap order by moving it up.
 func (h *heap[T]) push(x T) {
     h.a = append(h.a, x)
     i := len(h.a) - 1
@@ -46,6 +51,7 @@ func (h *heap[T]) push(x T) {
     }
 }
 
+// pop removes and returns the top element.
 func (h *heap[T]) pop() T {
     top := h.a[0]
     n := len(h.a) - 1
@@ -57,6 +63,7 @@ func (h *heap[T]) pop() T {
     return top
 }
 
+// down moves the element at index i down until the heap order holds again.
 func (h *heap[T]) down(i int) {
     n := len(h.a)
     for {
@@ -88,6 +95,8 @@ type state[T any] struct {
     nlo, nhi int // live counts
 }
 
+// newState returns an empty state that orders values with ord and averages the
+// two middle values of an even-sized window with mid.
 func newState[T any](ord Order[T], mid func(lo, hi T) T) *state[T] {
     return &state[T]{
         ord: ord,
@@ -108,6 +117,8 @@ func (s *state[T]) prune(h, d *heap[T]) {
     }
 }
 
+// rebalance moves live elements between the heaps until the sizes satisfy the
+// invariant (nlo == nhi or nlo == nhi+1).
 func (s *state[T]) rebalance() {
     for s.nlo > s.nhi+1 {
         s.hi.push(s.lo.pop())
@@ -123,6 +134,7 @@ func (s *state[T]) rebalance() {
     }
 }
 
+// add inserts x into the lower or upper half and rebalances.
 func (s *state[T]) add(x T) {
     if s.nlo == 0 || s.ord.Cmp(x, s.lo.top()) <= 0 {
         s.lo.push(x)
@@ -203,8 +215,11 @@ func NewOps[T any](ord Order[T], mid func(lo, hi T) T) Ops[T] {
 
 // Lower and Upper pick the lower or the upper of the two middle elements.
 func Lower[T any](lo, hi T) T { return lo }
+
+// Upper picks the upper of the two middle elements (see Lower).
 func Upper[T any](lo, hi T) T { return hi }
 
+// refresh updates the cached size N and Median of a from its heaps.
 func refresh[T any](a Agg[T]) Agg[T] {
     s := a.st
     a.N = s.nlo + s.nhi

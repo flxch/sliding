@@ -335,3 +335,74 @@ func ExampleAggregateFoldr() {
     // 1-2-3-end
     // 2-3-4-end
 }
+
+
+// This example drives a push-based Aggregator by hand: it pushes elements,
+// announces a watermark, and ends the input.  The window generator is
+// unbounded; the windows are [1,3], [4,6], [7,9], ... of three time units.
+// The aggregator calls emit for every window that becomes complete, in window
+// order, while the caller keeps control of the loop.
+func ExampleAggregator() {
+    type counter = sliding.TimestampCounter
+    ts := sliding.NewTimestampCounter
+
+    // Tumbling windows [1,3], [4,6], [7,9], ... without end.
+    left := uint64(1)
+    windows := func() (sliding.Window[counter], bool) {
+        w := sliding.NewWindow(ts(left), ts(left+2))
+        left += 3
+        return w, true
+    }
+
+    sum := func(a, b int) int { return a + b }
+    agg := sliding.NewAggregator[counter, counter](sum, 0, windows)
+
+    // emit receives every complete window and its value.  Empty reports
+    // whether the window has no element, so that the value is the neutral
+    // element 0.
+    emit := func(w sliding.Window[counter], v int) {
+        note := ""
+        if agg.Empty() {
+            note = " (empty)"
+        }
+        fmt.Printf("[%d,%d] %d%s\n", w.Left.ToInt(), w.Right.ToInt(), v, note)
+    }
+
+    push := func(t uint64, v int) {
+        fmt.Printf("push %d\n", t)
+        agg.Push(sliding.NewElement(ts(t), v), emit)
+    }
+
+    push(1, 10)
+    push(2, 20)
+    push(3, 30)
+    push(5, 50) // an element after [1,3] completes it
+    push(6, 60)
+
+    // A watermark says that no element with a smaller timestamp follows.  It
+    // completes [4,6] although no element after that window has arrived.
+    fmt.Println("watermark 8")
+    agg.Advance(ts(8), emit)
+
+    push(13, 130) // completes [7,9] and the empty window [10,12]
+
+    // The end of the input emits the windows that begin at or before the latest
+    // timestamp (13) and drops the others.  [13,15] is only partly covered.
+    fmt.Println("close")
+    agg.Close(emit)
+
+    // Output:
+    // push 1
+    // push 2
+    // push 3
+    // push 5
+    // [1,3] 60
+    // push 6
+    // watermark 8
+    // [4,6] 110
+    // push 13
+    // [7,9] 0 (empty)
+    // [10,12] 0 (empty)
+    // close
+    // [13,15] 130
+}

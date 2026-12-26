@@ -1,11 +1,11 @@
 package stage
 
 import (
-    "log/slog"
-    "time"
+	"log/slog"
+	"time"
 
-    "github.com/flxch/pipeline"
-    "github.com/flxch/sliding"
+	"github.com/flxch/pipeline"
+	"github.com/flxch/sliding"
 )
 
 // A LatePolicy decides what a stage does with a late element: an element whose
@@ -14,33 +14,36 @@ import (
 // require ordered input, so a late element would be misplaced.
 type LatePolicy int
 
+// The late policies.
 const (
-    // LateDrop discards the late element.  This is the default.
-    LateDrop LatePolicy = iota
-    // LateLog discards the late element and logs it with slog.Default.
-    LateLog
-    // LateFail ends the stage with an error (ErrLate).
-    LateFail
-    // LateIgnore passes the late element on to the algorithm anyway.  The
-    // result of the windows it belongs to is then unspecified.
-    LateIgnore
+	// LateDrop discards the late element.  This is the default.
+	LateDrop LatePolicy = iota
+	// LateLog discards the late element and logs it with slog.Default.
+	LateLog
+	// LateFail ends the stage with an error (ErrLate).
+	LateFail
+	// LateIgnore passes the late element on to the algorithm anyway.  The
+	// result of the windows it belongs to is then unspecified.
+	LateIgnore
 )
 
+// config holds the settings of an aggregation stage.
 type config struct {
-    pipe      []pipeline.Option
-    skipEmpty bool
-    late      LatePolicy
-    // The following options depend on the types of the stage.  They are stored
-    // untyped and checked when the stage is added.
-    onLate    any // func(sliding.Element[TS, T, D])
-    isMark    any // func(D) bool
-    punct     any // func(sliding.Element[TS, T, D]) (TS, bool)
-    heartbeat *heartbeatSpec
+	pipe      []pipeline.Option
+	skipEmpty bool
+	late      LatePolicy
+	// The following options depend on the types of the stage.  They are stored
+	// untyped and checked when the stage is added.
+	onLate    any // func(sliding.Element[TS, T, D])
+	isMark    any // func(D) bool
+	punct     any // func(sliding.Element[TS, T, D]) (TS, bool)
+	heartbeat *heartbeatSpec
 }
 
+// heartbeatSpec holds the arguments of WithHeartbeat.
 type heartbeatSpec struct {
-    interval time.Duration
-    now      any // func() TS
+	interval time.Duration
+	now      any // func() TS
 }
 
 // An Option configures an aggregation stage.  Options that depend on the types
@@ -49,18 +52,19 @@ type heartbeatSpec struct {
 // pipeline.ErrOptionType.
 type Option func(*config)
 
+// newConfig applies the options to a new config.
 func newConfig(opts []Option) *config {
-    c := &config{}
-    for _, o := range opts {
-        o(c)
-    }
-    return c
+	c := &config{}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
 }
 
 // Pipeline passes pipeline options (buffer size, logger, error policy, ...) to
 // the stage's underlying pipeline stage.
 func Pipeline(opts ...pipeline.Option) Option {
-    return func(c *config) { c.pipe = append(c.pipe, opts...) }
+	return func(c *config) { c.pipe = append(c.pipe, opts...) }
 }
 
 // WithSkipEmpty makes the stage output no result for a window that contains no
@@ -73,7 +77,7 @@ func WithLatePolicy(p LatePolicy) Option { return func(c *config) { c.late = p }
 // WithOnLate installs a hook that is called with every late element, whatever
 // the late policy.  It is called in the stage's goroutine.
 func WithOnLate[TS sliding.Timestamp[T], T, D any](fn func(sliding.Element[TS, T, D])) Option {
-    return func(c *config) { c.onLate = fn }
+	return func(c *config) { c.onLate = fn }
 }
 
 // WithMarks declares which elements are watermarks.  A watermark is an element
@@ -87,7 +91,7 @@ func WithOnLate[TS sliding.Timestamp[T], T, D any](fn func(sliding.Element[TS, T
 // for example a struct with a Mark flag, and must make sure that the stages
 // before the aggregation forward the marks.
 func WithMarks[D any](isMark func(D) bool) Option {
-    return func(c *config) { c.isMark = isMark }
+	return func(c *config) { c.isMark = isMark }
 }
 
 // WithPunctuation lets the stage derive a watermark from the elements: after
@@ -96,7 +100,7 @@ func WithMarks[D any](isMark func(D) bool) Option {
 // before it" or "the watermark is the element's timestamp minus a lag" for
 // input that is ordered up to a bounded lag.
 func WithPunctuation[TS sliding.Timestamp[T], T, D any](f func(sliding.Element[TS, T, D]) (TS, bool)) Option {
-    return func(c *config) { c.punct = f }
+	return func(c *config) { c.punct = f }
 }
 
 // WithHeartbeat makes the stage announce a watermark every interval: at each
@@ -108,9 +112,11 @@ func WithPunctuation[TS sliding.Timestamp[T], T, D any](f func(sliding.Element[T
 // A watermark makes later elements with smaller timestamps late, so now must
 // stay behind the timestamps of the elements still to come; see LatePolicy.
 func WithHeartbeat[TS sliding.Timestamp[T], T any](interval time.Duration, now func() TS) Option {
-    return func(c *config) { c.heartbeat = &heartbeatSpec{interval: interval, now: now} }
+	return func(c *config) { c.heartbeat = &heartbeatSpec{interval: interval, now: now} }
 }
 
+// lateLog logs a dropped late element.  The stage has no logger of its own, so
+// it uses the default logger of log/slog.
 func lateLog(name string, ts any) {
-    slog.Default().Warn("late element dropped", "stage", name, "timestamp", ts)
+	slog.Default().Warn("late element dropped", "stage", name, "timestamp", ts)
 }

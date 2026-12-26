@@ -166,6 +166,9 @@ wrong.  Lift integers to `*big.Rat` instead.
   avoids recomputing large windows from scratch.
 - `AggregateAssoc` only merges summaries and needs no inverse.  For inexact types
   it is safer on long streams or values with a large mean (see below).
+- Both exist as channel functions and as push-based aggregators
+  (`sliding.NewAggregatorInv` and `sliding.NewAggregatorAssoc`), which take the
+  same operators; see the `sliding` README.
 - With exact arithmetic such as `BigRat`, both give identical results and there
   is no drift.  The numerators and denominators grow with the data, though, and
   every operation allocates, so the arithmetic dominates the running time.
@@ -186,6 +189,8 @@ the last digits depending on how the library groups operations.
 `inv` repeatedly, and the same values are shared between windows.  The package
 relies on the following:
 
+- The elements arrive in timestamp order, as for all algorithms of `sliding`.
+  A window is complete once an element after it has arrived.
 - The methods of `Arith` are pure: they do not modify their arguments, and they
   return fresh values that are never modified later.  For the `math/big` types
   this means not using the receiver-writing style on an argument, as `BigFloat`
@@ -210,5 +215,10 @@ stamped := stage.Stamp(p, "stamp", readings, func(r Reading) (sliding.TimestampU
 aggs := stage.AggregateInv(p, "stats", stamped, ops.Combine, ops.Remove,
 	stats.Agg[float64]{}, windows)
 ```
+
+The stage drops late elements by default (see the `stage` README), outputs an
+empty window as the zero aggregate (the neutral element `stats.Agg[float64]{}`
+you pass), and with `stage.WithSkipEmpty()` outputs nothing for it.  Watermarks
+and `stage.WithHeartbeat` close windows of a quiet stream.
 
 The `stage` README has a complete example.

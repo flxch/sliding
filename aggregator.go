@@ -43,6 +43,8 @@ type Aggregator[TS Timestamp[T], T, D, R any] struct {
 // An Emit function is called by an Aggregator for every complete window.
 type Emit[T, R any] func(w Window[T], r R)
 
+// newAggregator returns an Aggregator without a compute function; the
+// constructors of the algorithms set it.
 func newAggregator[TS Timestamp[T], T, D, R any](ws NextWindow[T]) *Aggregator[TS, T, D, R] {
     return &Aggregator[TS, T, D, R]{ws: ws}
 }
@@ -207,6 +209,8 @@ func (a *Aggregator[TS, T, D, R]) Buffered() int {
     return a.buf.Len()
 }
 
+// progress advances the progress to ts if ts is later.  An earlier or equal
+// timestamp, such as an outdated watermark, changes nothing.
 func (a *Aggregator[TS, T, D, R]) progress(ts TS) {
     if !a.hasProg || Compare(ts, a.prog) > 0 {
         a.prog, a.hasProg = ts, true
